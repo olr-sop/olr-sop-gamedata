@@ -18,6 +18,281 @@ end
 olr_options_open = false
 
 ini_sys = system_ini() 	-- global use for cached system_ini()
+-- ----------------------------------------------------------------------
+-- Unified script logging. See docs/internal/engine/26_log_marks.md.
+--
+--   log("text")             gray   * [LUA] text
+--   log("! text")           red    ! [LUA] text
+--   log("~ text")           yellow ~ [LUA] text
+--   log("# text")           cyan   # [LUA] text
+--   log("- text")           green  - [LUA] text
+--   log("value: %s", v)     formatted; %s accepts any type
+--   log(table)              table dump
+--
+-- log1 is an alias of log. error_log forces the red error mark.
+-- printf is a debug-only wrapper around log("# ...") and is disabled by default.
+-- ----------------------------------------------------------------------
+
+local raw_log = _log_raw
+if not raw_log then
+    -- Engine not rebuilt yet: use the old raw Log() entry point.
+    raw_log = log1
+end
+if not raw_log then
+    raw_log = function() end
+end
+
+local LOG_MARKS = {
+    ["!"] = true, ["~"] = true, ["#"] = true, ["*"] = true, ["-"] = true, ["="] = true,
+}
+local LOG_MAX_TABLE_DEPTH = 6
+local LOG_MAX_TABLE_ITEMS = 100
+
+local log_value_to_string
+
+local function log_split_mark(text)
+    if type(text) ~= "string" or text == "" then
+        return "", text
+    end
+    local mark = text:sub(1, 1)
+    if not LOG_MARKS[mark] then
+        return "", text
+    end
+    if mark == "-" and text:sub(2, 2):match("%d") then
+        return "", text
+    end
+    if mark == "*" then
+        local next_char = text:sub(2, 2)
+        if next_char ~= "" and next_char ~= " " and next_char ~= "[" then
+            return "", text
+        end
+    end
+    local body = text:sub(2)
+    if body:sub(1, 1) == " " then
+        body = body:sub(2)
+    end
+    return mark, body
+end
+
+local function log_key_to_string(key)
+    if type(key) == "string" and key:match("^[%a_][%w_]*$") then
+        return key
+    elseif type(key) == "number" then
+        return "[" .. tostring(key) .. "]"
+    end
+    local ok, quoted = pcall(string.format, "%q", tostring(key))
+    return "[" .. (ok and quoted or tostring(key)) .. "]"
+end
+
+function table_to_string(value, depth, seen)
+    depth = depth or 0
+    if type(value) ~= "table" then
+        return log_value_to_string(value)
+    end
+    if depth >= LOG_MAX_TABLE_DEPTH then
+        return "{...}"
+    end
+
+    seen = seen or {}
+    if seen[value] then
+        return "<cycle>"
+    end
+    seen[value] = true
+
+    local keys = {}
+    local total = 0
+    for key in pairs(value) do
+        keys[#keys + 1] = key
+        total = total + 1
+    end
+
+    if total == 0 then
+        seen[value] = nil
+        return "{}"
+    end
+
+    table.sort(keys, function(a, b)
+        local ta, tb = type(a), type(b)
+        if ta == tb then
+            if ta == "number" then
+                return a < b
+            end
+            return tostring(a) < tostring(b)
+        end
+        return ta < tb
+    end)
+
+    local lines = { "{" }
+    local indent = string.rep("  ", depth + 1)
+    local shown = 0
+    for _, key in ipairs(keys) do
+        if shown >= LOG_MAX_TABLE_ITEMS then
+            lines[#lines + 1] = indent .. "... (" .. (total - shown) .. " more)"
+            break
+        end
+        lines[#lines + 1] = indent .. log_key_to_string(key) .. " = " ..
+            table_to_string(value[key], depth + 1, seen) .. ","
+        shown = shown + 1
+    end
+    lines[#lines + 1] = string.rep("  ", depth) .. "}"
+
+    seen[value] = nil
+    return table.concat(lines, "\n")
+end
+
+function log_value_to_string(value)
+    local value_type = type(value)
+    if value_type == "string" then
+        return value
+    elseif value_type == "nil" then
+        return "nil"
+    elseif value_type == "boolean" then
+        return value and "true" or "false"
+    elseif value_type == "table" then
+        return table_to_string(value)
+    end
+    local ok, text = pcall(tostring, value)
+    return ok and text or ("<" .. value_type .. ">")
+end
+
+local function log_to_number(value)
+    local value_type = type(value)
+    if value_type == "number" then
+        return value
+    elseif value_type == "boolean" then
+        return value and 1 or 0
+    elseif value_type == "string" then
+        return tonumber(value) or 0
+    end
+    return 0
+end
+
+function format_log(fmt, ...)
+    local count = select("#", ...)
+    if type(fmt) ~= "string" then
+        local text = log_value_to_string(fmt)
+        for i = 1, count do
+            text = text .. " " .. log_value_to_string((select(i, ...)))
+        end
+        return text
+    end
+
+    local mark, body = log_split_mark(fmt)
+    if count == 0 then
+        if body:find("%%", 1, true) then
+            body = body:gsub("%%%%", "%%")
+        end
+        return mark ~= "" and (mark .. " " .. body) or body
+    end
+
+    local args = { ... }
+    local out = {}
+    local arg = 1
+    local i = 1
+    local length = #body
+
+    while i <= length do
+        local char = body:sub(i, i)
+        if char ~= "%" then
+            out[#out + 1] = char
+            i = i + 1
+        elseif body:sub(i + 1, i + 1) == "%" then
+            out[#out + 1] = "%"
+            i = i + 2
+        else
+            local j = i + 1
+            while j <= length and body:sub(j, j):match("[-+ #0]") do
+                j = j + 1
+            end
+            while j <= length and body:sub(j, j):match("%d") do
+                j = j + 1
+            end
+            if body:sub(j, j) == "." then
+                j = j + 1
+                while j <= length and body:sub(j, j):match("%d") do
+                    j = j + 1
+                end
+            end
+
+            local conv = body:sub(j, j)
+            local spec = body:sub(i, j - 1) .. conv
+            local value = args[arg]
+
+            if conv == "" then
+                out[#out + 1] = body:sub(i)
+                break
+            elseif conv == "s" then
+                arg = arg + 1
+                local text = log_value_to_string(value)
+                local ok, formatted = pcall(string.format, spec, text)
+                out[#out + 1] = ok and formatted or text
+            elseif conv == "q" then
+                arg = arg + 1
+                local text = log_value_to_string(value)
+                local ok, formatted = pcall(string.format, "%q", text)
+                out[#out + 1] = ok and formatted or text
+            elseif conv == "d" or conv == "i" or conv == "o" or conv == "u" or
+                   conv == "x" or conv == "X" or conv == "c" then
+                arg = arg + 1
+                local number = math.floor(log_to_number(value))
+                local ok, formatted = pcall(string.format, spec, number)
+                out[#out + 1] = ok and formatted or tostring(number)
+            elseif conv == "e" or conv == "E" or conv == "f" or conv == "g" or conv == "G" then
+                arg = arg + 1
+                local number = log_to_number(value)
+                local ok, formatted = pcall(string.format, spec, number)
+                out[#out + 1] = ok and formatted or tostring(number)
+            else
+                -- Unknown specifier: keep it as text, do not consume an argument.
+                out[#out + 1] = body:sub(i, j)
+            end
+            i = j + 1
+        end
+    end
+
+    while arg <= count do
+        out[#out + 1] = " "
+        out[#out + 1] = log_value_to_string(args[arg])
+        arg = arg + 1
+    end
+
+    local text = table.concat(out)
+    return mark ~= "" and (mark .. " " .. text) or text
+end
+
+function log(fmt, ...)
+    local ok, text = pcall(format_log, fmt, ...)
+    if not ok then
+        text = "log formatting error: " .. tostring(text)
+    end
+    raw_log(text)
+end
+
+log1 = log
+
+function error_log(fmt, ...)
+    local ok, text = pcall(format_log, fmt, ...)
+    if not ok then
+        text = "error_log formatting error: " .. tostring(text)
+    end
+    if text:sub(1, 1) == "!" then
+        log(text)
+    else
+        log("! " .. text)
+    end
+end
+
+function print_table(value, subs)
+    -- Table dumps stay debug-only, like the old printf-based print_table.
+    if not PRINTF_ENABLED or type(PRINTF_SCRIPTS) ~= "table" or next(PRINTF_SCRIPTS) == nil then
+        return
+    end
+    local ok, text = pcall(table_to_string, value)
+    if not ok then
+        text = "table_to_string error: " .. tostring(text)
+    end
+    printf("%s", text)
+end
 
 ----------------------------------------------------------------------
 -- Дебаг-споты на карте (sim_statistic)
@@ -56,156 +331,54 @@ end
 
 if not editor() then
 
-SIMPLE_LUA_DEBUG					= false	-- подрубает использование printf и кучи производных. Не трогает log1
-WRITE_SCRIPT_NAME_TO_LOG			= true	-- пишет имя скрипта в лог который вызвал printf, тяжелая функция, использует трейсбэк
-WIRTE_PRINTF_TO_LOG					= false	-- пишет printf в лог (медленно)
-WRITE_PRINTF_TO_FILE				= true	-- пишет printf в отдельный txt файл olr_debug_log.txt находящийся в папке с игрой
-WRITE_PRINTF_TO_FILE_USE_TRACEBACK	= false	-- при записи в отдельный файл использовать функцию traceback для большей отладки
-FATAL_ABORT							= false	-- при abort игра закрывается принудительно
+FATAL_ABORT = false
 
--- Данные переменные работают только если SIMPLE_LUA_DEBUG равен true, либо тут либо через ключ -simple_script_lua_debug
-LOGGING_ONLY_SCRIPTNAME_ENABLE		= true	-- включает обработку printf только для определенный скриптов (список скриптов для переключения идут ниже)
-LOGGING_ONLY_SCRIPTNAME				= ""	-- список скриптов через запятую
-LOGGING_ONLY_SCRIPTNAME_EXCLUSION	= ""	-- исключения через запятую (игнорируются всегда)
+-- printf is a debug-only formatted logger. It writes through log("# ...") and
+-- never opens a separate file. Enable it with -lua_script_debug, then add the
+-- scripts that are allowed to PRINTF_SCRIPTS. An empty list means nobody.
+PRINTF_ENABLED = false
+PRINTF_SCRIPTS = {
+    -- ["script_name"] = true,
+}
 
-function lua_traceback(caption, depth)
- return ( debug.traceback(caption, depth or 2 + 1) or 'nil' )
+if string.find(command_line(), "-lua_script_debug") then
+    PRINTF_ENABLED = true
 end
 
--- Получение имени скрипта из трассировки
-function get_script_name(depth)
-    local tb = lua_traceback('', depth or 4)
-    for sub in string.gmatch(tb, "([^\\]+)%.script:") do
-        if sub ~= "_g" then
-            return sub
-        end
+function printf(fmt, ...)
+    if not PRINTF_ENABLED then
+        return
     end
-    
-    -- Если не нашли других скриптов, проверяем, вызывается ли из _g
-    if string.find(tb, "_g%.script:") or string.find(tb, "in main chunk") then
-        return "_g"
+    if type(PRINTF_SCRIPTS) ~= "table" or next(PRINTF_SCRIPTS) == nil then
+        return
     end
-    
-    return "???? or _G"
+
+    local info = debug.getinfo(2, "fS")
+    if info and info.func == print_table then
+        info = debug.getinfo(3, "S")
+    end
+    local source = info and info.short_src or ""
+    local name = source:match("([^\\/]+)%.script$") or source:match("([^\\/]+)$") or ""
+    if not PRINTF_SCRIPTS[name] then
+        return
+    end
+
+    local ok, text = pcall(format_log, fmt, ...)
+    if not ok then
+        text = "printf formatting error: " .. tostring(text)
+    end
+    log("# " .. text)
 end
 
-if string.find(command_line(), "-simple_script_lua_debug") then
-	SIMPLE_LUA_DEBUG = true
-end
-
--- Проверяет, соответствует ли строка шаблону
-local function match_pattern(str, pattern)
-    str = str:lower() -- приводим к нижнему регистру
-    pattern = pattern:lower()
-    
-    if pattern:sub(-1) == "*" then -- шаблон с * в конце
-        local prefix = pattern:sub(1, -2)
-        return str:sub(1, #prefix) == prefix
-    else -- точное совпадение
-        return str == pattern
-    end
-end
-
-function logging_script_by_name()
-    if not LOGGING_ONLY_SCRIPTNAME_ENABLE then 
-        return true -- если фильтрация выключена, пропускаем всё
-    end
-    
-    local scriptname = get_script_name(5) -- получаем имя текущего скрипта
-    
-    -- ИСКЛЮЧЕНИЕ: если вызов происходит из _g, всегда разрешаем логирование
-    if scriptname == "_g" or scriptname == "???? or _G" then
-        return true
-    end
-    
-    -- 1. Проверяем ИСКЛЮЧЕНИЯ (если скрипт в чёрном списке — сразу false)
-    for exclusion_pattern in string.gmatch(LOGGING_ONLY_SCRIPTNAME_EXCLUSION, "([^,]+)") do
-        exclusion_pattern = exclusion_pattern:match("^%s*(.-)%s*$") -- убираем пробелы
-        if match_pattern(scriptname, exclusion_pattern) then
-            return false -- совпало с исключением > false
-        end
-    end
-    
-    -- 2. Проверяем РАЗРЕШЁННЫЕ скрипты (если скрипт в белом списке > true)
-    for allowed_pattern in string.gmatch(LOGGING_ONLY_SCRIPTNAME, "([^,]+)") do
-        allowed_pattern = allowed_pattern:match("^%s*(.-)%s*$") -- убираем пробелы
-        if match_pattern(scriptname, allowed_pattern) then
-            return true -- совпало с разрешённым > true
-        end
-    end
-    
-    -- 3. Если скрипт не в белом списке > false
-    return false
-end
-
-local last_script_name = "" -- забыл объявить
-
-function printf(msg,...)
-	local log_only_script = logging_script_by_name()
-	if SIMPLE_LUA_DEBUG and log_only_script then
-        local current_script_name = get_script_name(4)
-
-        if WRITE_SCRIPT_NAME_TO_LOG and current_script_name ~= last_script_name then
-            local separator = string.rep("-", 40)
-            local script_info = separator.."\n".."printf was called from: "..current_script_name.."\n"..separator
-            if WIRTE_PRINTF_TO_LOG then
-                log1(script_info)
-            end
-            if WRITE_PRINTF_TO_FILE then
-                debug_write(script_info, false)
-            end
-            last_script_name = current_script_name
-        end
-		
-		if not (msg) then return end
-		
-		local fmt = format_to_string(msg,...) or "<nil>"
-		if WIRTE_PRINTF_TO_LOG then
-			log1(fmt)
-		end
-		if WRITE_PRINTF_TO_FILE then
-			debug_write(fmt,WRITE_PRINTF_TO_FILE_USE_TRACEBACK)
-		end
-	end
-end
-
-local need_paste_timedate = true
-
-function debug_write(output, trace)
-
-    if (trace and debug and type(debug.traceback) == 'function') then
-        output = output .. debug.traceback('\n', 2)
-    end
-
-    -- Всегда открываем файл в режиме добавления
-    local file = io.open("olr_script_log.txt", "a+")
-    
-    if need_paste_timedate then
-        local timestamp = os.date("%H:%M:%S %d.%m.%Y", os.time())
-        local separator = string.rep("-", 40)
-		file:write("\n")
-        file:write(separator .. "\n")
-		file:write("-- Особо внимания не обращайте если эта хуйня будет слишком часто, после каждой перезагрузки и т.д --\n")
-        file:write("-- Реальное время создания : " .. timestamp .. " --\n")
-        file:write(separator .. "\n")
-		need_paste_timedate = false
-    end
-    
-    -- Записываем вывод
-    file:write(output .. "\n")
-    file:close()
-end
-
--- Крешнуть игру (после вывода сообщения об ошибке в лог)
 function abort(fmt, ...)
 
     -- Сообщение об ошибке
-    local reason = format_to_string(fmt, ...) or "<nil>"
+    local reason = format_log(fmt, ...) or "<nil>"
 	
 	-- Выводим предупреждение о вылете
     local console = get_console()
     local msg_crit_error = "ВНИМАНИЕ! Игра принудительно прерывается! Отправьте лог разработчку!\n" .. "ОШИБКА: " .. reason
-    log1(msg_crit_error)
+    log1("! " .. msg_crit_error)
     if level.present() then
         if db and (db.actor ~= nil) then
             if olr and olr.hud_tip_fatal then
@@ -251,7 +424,6 @@ function abort(fmt, ...)
     end
     
     -- Сообщение об ошибке
-    local reason = format_to_string(fmt, ...) or "<nil>"
     
     -- Формируем диагностическое сообщение
     local diagnostic_msg = string.format(
@@ -267,7 +439,7 @@ function abort(fmt, ...)
     
     -- Пишем в лог
 	console:execute("flush")
-    log1(diagnostic_msg)
+    log1("! " .. diagnostic_msg)
 	console:execute("flush")
     error(diagnostic_msg)
 	
@@ -304,44 +476,6 @@ function abort(fmt, ...)
 	--]]
 end
 
-function format_to_string(fmt, ...)
-    if fmt == nil then return "" end
-    
-    local args = {...}
-    local result = tostring(fmt)
-    
-    -- Сначала попробуем стандартный string.format
-    local success, formatted = pcall(string.format, fmt, unpack(args))
-    if success then
-        return formatted
-    end
-    
-    -- Если не получилось, реализуем свою логику
-    local i = 1
-    for spec in result:gmatch("%%[.0-9]*[dfi]") do
-        if args[i] then
-            if type(args[i]) == "number" then
-                local num_format = spec:gsub("%%([.0-9]*)([dfi])", "%%%1f")
-                local num_str = string.format(num_format, args[i])
-                result = result:gsub(spec, num_str, 1)
-            else
-                result = result:gsub(spec, tostring(args[i]), 1)
-            end
-            i = i + 1
-        end
-    end
-    
-    -- Обрабатываем оставшиеся %s
-    for _, arg in ipairs(args) do
-        result = result:gsub("%%s", tostring(arg), 1)
-    end
-    
-    -- Заменяем оставшиеся спецификаторы
-    result = result:gsub("%%[.0-9]*[dfis]", "<Warning!><~NOT_arg!")
-    
-    return result
-end
-
 else
 
 function printf(fmt,...)
@@ -368,7 +502,7 @@ end
 function run_safely(func, error_message)
     local success, error_msg = pcall(func)
     if not success then
-        log1(error_message .. " - " .. tostring(error_msg))
+        error_log(error_message .. " - " .. tostring(error_msg))
         return false, error_msg
     end
     return true
@@ -1635,112 +1769,6 @@ function near_point_with_bit(point, patrol_path, bit)
     end
 
     return index
-end
-
--- Рекурсивная распечатка таблицы
-function print_table(table, subs)
-	local tostr = tostring
-	local type_ = type
-	local sub
-	if subs ~= nil then
-		sub = subs
-	else
-		sub = ""
-	end
-	for k,v in pairs(table) do
-		if type_(v) == "table" then
-			printf(sub.."%s:", tostr(k))
-			print_table(v, sub.."    ")
-		elseif type_(v) == "function" then
-			printf(sub.."%s:function", tostr(k))
-		elseif type_(v) == "userdata" then
-			printf(sub.."%s:userdata", tostr(k))
-		elseif type_(v) == "boolean" then
-			if v == true then
-				if type_(k)~="userdata" then
-					printf(sub.."%s:true", tostr(k))
-				else
-					printf(sub.."userdata:true")
-				end
-			else
-				if type_(k)~="userdata" then
-					printf(sub.."%s:false", tostr(k))
-				else
-					printf(sub.."userdata:false")
-				end
-			end
-		else
-			if v ~= nil then
-				printf(sub.."%s:%s", tostr(k),v)
-			else
-				printf(sub.."%s:nil", tostr(k),v)
-			end
-		end
-	end  
-end
-
--- Рекурсивная распечатка таблицы с использованием log1
-function print_table_log1(table, subs)
-	local tostr = tostring
-	local type_ = type
-	local sub
-	if subs ~= nil then
-		sub = subs
-	else
-		sub = ""
-	end
-	for k,v in pairs(table) do
-		if type_(v) == "table" then
-			log1(sub .. tostr(k) .. ":")
-			print_table_log1(v, sub.."    ")
-		elseif type_(v) == "function" then
-			log1(sub .. tostr(k) .. ":function")
-		elseif type_(v) == "userdata" then
-			log1(sub .. tostr(k) .. ":userdata")
-		elseif type_(v) == "boolean" then
-			if v == true then				
-				if type_(k)~="userdata" then
-					log1(sub .. tostr(k) .. ":true")
-				else
-					log1(sub .. "userdata:true")
-				end
-			else
-				if type_(k)~="userdata" then
-					log1(sub .. tostr(k) .. ":false")
-				else
-					log1(sub .. "userdata:false")
-				end
-			end
-		else
-			if v ~= nil then
-				log1(sub .. tostr(k) .. ":" .. tostring(v))
-			else
-				log1(sub .. tostr(k) .. ":nil")
-			end
-		end
-	end  
-end
-
--- Функция для преобразования таблицы в читаемую строку
-function table_to_string(t, indent)
-    indent = indent or 0
-    local spaces = string.rep("  ", indent)
-    local result = {}
-    
-    if type(t) ~= "table" then
-        return tostring(t)
-    end
-    
-    result[#result+1] = "{\n"
-    
-    for k, v in pairs(t) do
-        local key_str = type(k) == "number" and "["..k.."]" or tostring(k)
-        local value_str = type(v) == "table" and table_to_string(v, indent + 1) or tostring(v)
-        result[#result+1] = spaces.."  "..key_str.." = "..value_str..",\n"
-    end
-    
-    result[#result+1] = spaces.."}"
-    return table.concat(result)
 end
 
 -------------------------------------------------------------------------------------------

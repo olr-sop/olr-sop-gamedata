@@ -42,7 +42,9 @@ function se_stalker:get_ini()
 		self.ini_initialized = true
 
 		if self.ini:section_exist("spawner") then
-			self.spawner = xr_logic.parse_condlist(db.actor, "spawner", "cond", self.ini:r_string("spawner", "cond"))
+			-- db.actor is nil before the actor spawns; parse_condlist only uses
+			-- npc for the syntax-error message, so the proxy is a safe context.
+			self.spawner = xr_logic.parse_condlist(db.actor_proxy, "spawner", "cond", self.ini:r_string("spawner", "cond"))
 		end
 	end
 end

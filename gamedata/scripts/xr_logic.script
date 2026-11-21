@@ -894,7 +894,19 @@ end
 --   1 = { infop_check = { 1 = {"infop1" = true} }, infop_set = { 1 = {"infop2" = false } }, section = "section1" },
 --   2 = { infop_check = { 1 = {"infop3" = true}, 2 = {"infop4" = false} }, infop_set = {}, section = "section2" },
 -- }
+-- Parsed condlists depend only on src. Callers must treat the returned table
+-- as read-only; pick_section_from_condlist only reads infop_check/infop_set.
+local condlist_cache = {}
+
 function parse_condlist(npc, section, field, src)
+	if src == nil then
+		return nil
+	end
+	local cached = condlist_cache[src]
+	if cached ~= nil then
+		return cached
+	end
+
 	local ssub = string.sub
 	local lst = {}
 
@@ -955,6 +967,7 @@ function parse_condlist(npc, section, field, src)
 		n = n + 1
 	end
 
+	condlist_cache[src] = lst
 	return lst
 end
 

@@ -14,8 +14,7 @@ end
 local check_period
 
 if not editor() then
-	check_period = game.CTime()
-	check_period:setHMSms( 0, 0, 0, 50000 )
+	check_period = 50000
 
 	CTime_0 = game.CTime()
 end
@@ -1125,7 +1124,9 @@ function se_smart_terrain:update()
 		return
 	end
 
-	self.check_time = now + check_period
+	self.check_time = game.CTime()
+	self.check_time:setHMSms( 0, 0, 0, check_period + math.random( 0, 5000 ) )
+	self.check_time:add( now )
 
 	-- проверять, не собрался ли кто-то к этому времени уже уходить
 	for id, npc_info in pairs( self.npc_info ) do

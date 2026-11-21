@@ -387,6 +387,25 @@ function parse_waypoint_data(pathname, wpflags, wpname)
 	return rslt
 end
 
+-- Parsed waypoints are read-only for all consumers (move_mgr, mob_walker,
+-- camper, patrol, car), and patrol paths are static per level. Cache them.
+local path_info_cache = {}
+local patrol_exists_cache = {}
+
+function patrol_path_exists(pathname)
+	if pathname == nil or pathname == "" then
+		return false
+	end
+	local lname = level and level.name() or ""
+	local key = lname .. "|" .. pathname
+	local v = patrol_exists_cache[key]
+	if v == nil then
+		v = level.patrol_path_exists(pathname)
+		patrol_exists_cache[key] = v
+	end
+	return v
+end
+
 function path_parse_waypoints(pathname)
 	if not pathname then
 		return nil
@@ -394,6 +413,13 @@ function path_parse_waypoints(pathname)
 
 	if pathname == "" then
 		abort("path_parse_waypoints: empty patrol path name")
+	end
+
+	local lname = level and level.name() or ""
+	local cache_key = lname .. "|" .. pathname
+	local cached = path_info_cache[cache_key]
+	if cached ~= nil then
+		return cached
 	end
 
 	-- Известно что у нас бывают проблемы с путями вне уровня. Поэтому это пока загасим
@@ -415,6 +441,7 @@ function path_parse_waypoints(pathname)
 
 	end
 
+	path_info_cache[cache_key] = rslt
 	return rslt
 end
 

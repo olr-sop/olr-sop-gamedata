@@ -413,14 +413,16 @@ end
    подходит ли он гулагу, подходит ли он хоть на одну работу
 ]]
 
-function se_smart_terrain:smart_terrain_accepts_obj( obj, obj_agreement )
+function se_smart_terrain:smart_terrain_accepts_obj( obj, obj_agreement, community, is_stalker )
 	if obj_agreement == disagreed then
 --		printf("[%s] disagreed", obj:name())
 		return false
 	end
 
 	if obj_agreement == agreed_exclusive or self.gulag:get_non_exclusive_population() < self.gulag.capacity_non_exclusive then
-		local community, is_stalker = self:get_obj_community( obj )
+		if community == nil then
+			community, is_stalker = self:get_obj_community( obj )
+		end
 
 		if self.accepted_communities and not self.accepted_communities[community] then
 			return false
@@ -487,8 +489,12 @@ function se_smart_terrain:enabled(obj)
 		return false
 	end
 
-	self:register_if_needed()
-	self:initialize_if_needed()
+	if not self.registred then
+		self:register_if_needed()
+	end
+	if not self.initialized then
+		self:initialize_if_needed()
+	end
 
 	if not self:is_gulag_available() then
 		return false
@@ -499,13 +505,13 @@ function se_smart_terrain:enabled(obj)
 	end
 
 	-- Дешёвый фильтр по группировке до вычисления condlist-ов.
-	local community = self:get_obj_community( obj )
+	local community, is_stalker = self:get_obj_community( obj )
 	if self.accepted_communities and not self.accepted_communities[community] then
 		return false
 	end
 
 	local b = self:obj_accepts_smart_terrain( obj )
-	return self:smart_terrain_accepts_obj( obj, b )
+	return self:smart_terrain_accepts_obj( obj, b, community, is_stalker )
 end
 
 -- возвращает меру подходящести персонажа смарттерейну.
@@ -727,7 +733,9 @@ function se_smart_terrain:is_gulag_available(update)
 	else
 		available = true
 	end
-	self:show_smart_debug_spot(available)
+	if sim_statistic.show_smart_spot == true then
+		self:show_smart_debug_spot(available)
+	end
 	return available
 end
 

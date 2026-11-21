@@ -145,10 +145,19 @@ function cfg_get_string(char_ini, section, field, object, mandatory, gulag_name,
 
 	--printf("DEBUG: conf_get_string: section='%s', field='%s'", section, field)
 	if section and char_ini:section_exist(section) and char_ini:line_exist(section, field) then
-		if gulag_name and gulag_name ~= "" then
-			return gulag_name .. "_" .. char_ini:r_string(section, field)
-		else
-			return char_ini:r_string(section, field)
+		local cached = cfg_cache_get( char_ini, section, field )
+		if cached == nil then
+			cached = char_ini:r_string(section, field)
+			if cached ~= nil then
+				cfg_cache_set( char_ini, section, field, cached )
+			end
+		end
+		if cached ~= nil then
+			if gulag_name and gulag_name ~= "" then
+				return gulag_name .. "_" .. cached
+			else
+				return cached
+			end
 		end
 	end
 	if not mandatory then

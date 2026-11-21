@@ -12,14 +12,17 @@ end
 class "CArtBinder"(object_binder)
 function CArtBinder:__init(obj)
 	super(obj)
+	self.isec = obj:section()
 end
 
 function CArtBinder:reload(section)
 	object_binder.reload(self, section)
+	self.isec = section
 end
 
 function CArtBinder:reinit()
 	object_binder.reinit(self)
+	self.isec = self.object:section()
 end
 
 function CArtBinder:net_save_relevant()
@@ -152,7 +155,7 @@ function CArtBinder:update(delta)
 	--pt:start()
 
 	local iParent = self.object:parent()
-	local isec = self.object:section()
+	local isec = self.isec
 
 	--local a = self.object:get_artefact()
 	--if a then
@@ -176,7 +179,7 @@ function CArtBinder:update(delta)
 	end]]
 
 	if db.actor then
-		if self.object:position():distance_to(db.actor:position()) > 7 then
+		if self.object:position():distance_to_sqr(db.actor:position()) > 49 then
 			return
 		end
 

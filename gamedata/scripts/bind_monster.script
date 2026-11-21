@@ -33,6 +33,7 @@ class "generic_object_binder" (object_binder)
 function generic_object_binder:__init(obj) super(obj)
 	self.loaded = false
 	self.load_flag_ph = false
+	self.tip = nil
 end 
 
 function generic_object_binder:reload(section)
@@ -41,6 +42,7 @@ end
 
 function generic_object_binder:reinit()
 	object_binder.reinit(self)
+	self.tip = nil
 
 	-- У торговца нет поддержки перемещения
 	if self.object:clsid() ~= clsid.script_trader then
@@ -113,14 +115,14 @@ function generic_object_binder:update(delta)
 	-- Обработка трупа для срезки частей
 	-- Если труп то дальнейший апдейт гасим, ибо смысла нет (возможно только паразиты, но это формально еще "живой" зомбу делает а не мёртвый
 	-- Если что это можно будет и овердрайвить потом
-	if not self.object:alive() then
+	local alive = self.object:alive()
+	if not alive then
 		local looted = xr_logic.pstor_retrieve(self.object, "looted", nil)
-		if not looted then
-			self.object:set_callback(callback.use_object, self.use_callback, self)
-			self.object:set_tip_text("st_butcher_field_dress")
-		else
-			self.object:set_callback(callback.use_object, nil)
-			self.object:set_tip_text("")
+		local tip = looted and "" or "st_butcher_field_dress"
+		if self.tip ~= tip then
+			self.tip = tip
+			self.object:set_callback(callback.use_object, looted and nil or self.use_callback, self)
+			self.object:set_tip_text(tip)
 		end
 		return
 	end
@@ -155,14 +157,14 @@ function generic_object_binder:update(delta)
 	end	
 	--]]
 	
-	if self.object:alive() then
+	if alive then
 
 		core.tc("monster_update", self, delta)
 
-		if self.object:is_talk_enabled() then
-			self.object:set_tip_text("character_use")
-		else
-			self.object:set_tip_text("")
+		local tip = self.object:is_talk_enabled() and "character_use" or ""
+		if self.tip ~= tip then
+			self.tip = tip
+			self.object:set_tip_text(tip)
 		end
 
 		--	not olr_protected.is_no_offline_alife_obj(self.object:name()) and

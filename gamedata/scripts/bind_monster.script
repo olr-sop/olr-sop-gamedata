@@ -74,6 +74,9 @@ function generic_object_binder:net_destroy()
 	end
 	
 	db.del_obj(self.object)
+	if db.controllers then
+		db.controllers[self.object:id()] = nil
+	end
 	db.storage[self.object:id()] = nil
 
 	object_binder.net_destroy(self)
@@ -688,6 +691,10 @@ function generic_object_binder:net_spawn(sobject)
     end
 
 	local self_object_cls = self.object:clsid()
+	if self_object_cls == clsid.controller_s then
+		db.controllers = db.controllers or {}
+		db.controllers[self.object:id()] = self.object
+	end
 	if self_object_cls == clsid.fracture or self_object_cls == clsid.fracture_s or
 		self_object_cls == clsid.flesh_s or
 		self_object_cls == clsid.flesh or

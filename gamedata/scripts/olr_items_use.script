@@ -91,24 +91,29 @@ function use(obj)
 
 	-- Бутыль для холодца
 	if section == "empty_butilka" then
-		for i=1,65534 do
-			local anom = level.object_by_id(i)
-			if anom then
-				local anom_sec = anom:section()
+		local actor_pos = db.actor:position()
+		local found = false
+		local anomalies = db.anomalies and db.anomalies.by_id
+		if anomalies then
+			for id, e in pairs( anomalies ) do
+				local anom_sec = e.section
 				if anom_sec == "zone_witches_galantine" or anom_sec == "zone_witches_galantine_weak" or anom_sec == "zone_witches_galantine_strong" or anom_sec == "zone_witches_galantine_average" then
-					if anom:position():distance_to(db.actor:position()) < anom:get_shape_radius() + 1 then
+					local anom = level.object_by_id( id )
+					if anom and anom:position():distance_to( actor_pos ) < anom:get_shape_radius() + 1 then
 						olr.give_item("af_galantine_pot")
 						local rnd = mrandom(1,5)
 						if rnd == 1 then
 							anom:disable_anomaly()
 						end
+						found = true
 						break
 					end
 				end
-			elseif i == 65534 then
-				news_manager.send_tip(db.actor, game.translate_string("use_5"))
-				sim:create("empty_butilka", db.actor:position(), db.actor:level_vertex_id(), db.actor:game_vertex_id(), db.actor:id())
 			end
+		end
+		if not found then
+			news_manager.send_tip(db.actor, game.translate_string("use_5"))
+			sim:create("empty_butilka", db.actor:position(), db.actor:level_vertex_id(), db.actor:game_vertex_id(), db.actor:id())
 		end
 		return
 	end

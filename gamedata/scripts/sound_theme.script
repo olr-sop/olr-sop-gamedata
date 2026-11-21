@@ -554,31 +554,52 @@ actor_theme = {
 									   xr_sound.get_safe_sound_object([[device\detectors\geiger_6]]) }}
 }
    										
+-- script_sound.ltx is static; cache line_exist/r_string by section+key so a
+-- theme load does not hit the INI engine for every NPC.
+local ltx_line_cache = {}
+
+local function ltx_line(section, key)
+	local k = section .. "|" .. key
+	local v = ltx_line_cache[k]
+	if v == nil then
+		if snd_ini:line_exist(section, key) then
+			v = snd_ini:r_string(section, key)
+		else
+			v = false
+		end
+		ltx_line_cache[k] = v
+	end
+	return v or nil
+end
+
 function select_sound_from_ltx(obj, section, ltx)
 --	1. проверка по story_id
-	local c = obj:story_id()
-	if ltx:line_exist(section, utils.to_str(c)) then
-		return ltx:r_string(section, utils.to_str(c))
+	local c = utils.to_str(obj:story_id())
+	local v = ltx_line(section, c)
+	if v then
+		return v
 	end
 
 --	2. проверка по npc_profile
 	c = obj:profile_name()
-	if ltx:line_exist(section, c) then
-		return ltx:r_string(section, c)
+	if c then
+		v = ltx_line(section, c)
+		if v then
+			return v
+		end
 	end
 
 --	3. проверка по character_community
 	c = obj:character_community()
-	if ltx:line_exist(section, c) then
-		return ltx:r_string(section, c)
+	if c then
+		v = ltx_line(section, c)
+		if v then
+			return v
+		end
 	end
-	
+
 --	4. загрузка дефолта
-	if ltx:line_exist(section, "stalker") then
-		return ltx:r_string(section, "stalker")
-	else
-		return nil
-	end
+	return ltx_line(section, "stalker")
 end
 
 -----------------------------------------------------------------------------------------------------------------------------------

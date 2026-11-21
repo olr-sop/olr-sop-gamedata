@@ -309,6 +309,10 @@ function action_trade:execute()
 		nc.del_variable("npc_trade_state")		
 		return
 	end
+
+	-- state_mgr copies the look_object id and the emerg flags, so one pair is safe
+	local trade_target = {look_object = self.target}
+	local trade_emerg = {animation = true}
 	
 	if self.st.type == "base" then
 		if debg == true then olr.add_spot_on_map( npc:id(),"alife_combat_fight", " база "..npc:name().." "  ) end
@@ -317,7 +321,7 @@ function action_trade:execute()
 			npc:clear_animations()
 			utils.send_to_nearest_accessible_vertex(npc,npc:level_vertex_id())
 			self.switch_phase_time = time_global() + 1500
-			state_mgr.set_state(npc,"guard",nil,nil,{look_object = self.target},{animation = true})
+			state_mgr.set_state(npc,"guard",nil,nil,trade_target,trade_emerg)
 		end
 		if state==0 then
 			if time_global() > (self.switch_phase_time or 0) then
@@ -326,9 +330,9 @@ function action_trade:execute()
 		elseif state==1 then
 			if self.state ~= state then
 				if npc:item_in_slot(1) or npc:item_in_slot(2) and npc:active_item() then
-					state_mgr.set_state(npc,"hello_wpn",nil,nil,{look_object = self.target},{animation = true})
+					state_mgr.set_state(npc,"hello_wpn",nil,nil,trade_target,trade_emerg)
 				else
-					state_mgr.set_state(npc,"hello",nil,nil,{look_object = self.target},{animation = true})
+					state_mgr.set_state(npc,"hello",nil,nil,trade_target,trade_emerg)
 				end
 				self.state = state
 				self.switch_phase_time = time_global() + 3000
@@ -340,7 +344,7 @@ function action_trade:execute()
 		elseif state==2 then
 			if self.state ~= state then
 				traders[self.st.table_key].data.base_ready = true
-				state_mgr.set_state(npc,"guard",nil,nil,{look_object = self.target},{animation = true})
+				state_mgr.set_state(npc,"guard",nil,nil,trade_target,trade_emerg)
 				self.state = state
 				self.switch_phase_time = time_global() + 3000
 				xr_sound.set_sound_play(npc, "talk_hello")
@@ -358,7 +362,7 @@ function action_trade:execute()
 			end
 		elseif state==4 then
 			if self.state ~= state then
-				state_mgr.set_state(npc,"wait",nil,nil,{look_object = self.target},{animation = true})				
+				state_mgr.set_state(npc,"wait",nil,nil,trade_target,trade_emerg)				
 				self.state = state
 			end
 			
@@ -379,10 +383,10 @@ function action_trade:execute()
 		elseif state == 6 then
 			if self.state ~= state then
 				if self.walkstatrnd == 1 then
-					state_mgr.set_state(npc,"choose",nil,nil,{look_object = self.target},{animation = true})
+					state_mgr.set_state(npc,"choose",nil,nil,trade_target,trade_emerg)
 				else
 					if self.handshake == false then
-						state_mgr.set_state(npc,"norm_hello_0",nil,nil,{look_object = self.target},{animation = true})
+						state_mgr.set_state(npc,"norm_hello_0",nil,nil,trade_target,trade_emerg)
 						self.handshake = true
 					end
 				end
@@ -409,15 +413,15 @@ function action_trade:execute()
 			if self.state ~= state then
 				npc:clear_animations()
 				utils.send_to_nearest_accessible_vertex(npc,npc:level_vertex_id())
-				state_mgr.set_state(npc,"threat",nil,nil,{look_object = nil},{animation = true})
+				state_mgr.set_state(npc,"threat",nil,nil,nil,trade_emerg)
 				self.state = state
 			end
 		elseif state == 3 or state == 4 then
 			if self.state ~= state then
 				if self.walkstatrnd == 1 then
-					state_mgr.set_state(npc,"patrol",nil,nil,{look_object = nil},{animation = true})
+					state_mgr.set_state(npc,"patrol",nil,nil,nil,trade_emerg)
 				else
-					state_mgr.set_state(npc,"run",nil,nil,{look_object = nil},{animation = true})
+					state_mgr.set_state(npc,"run",nil,nil,nil,trade_emerg)
 				end
 				self.state = state
 			end
@@ -434,7 +438,7 @@ function action_trade:execute()
 			
 		elseif state == 5 then
 			if self.state ~= state then
-				state_mgr.set_state(npc,"run",nil,nil,{look_object = self.target},{animation = true})
+				state_mgr.set_state(npc,"run",nil,nil,trade_target,trade_emerg)
 				self.state = state
 			end
 			
@@ -448,10 +452,10 @@ function action_trade:execute()
 		elseif state == 6 then
 			if self.state ~= state then
 				if self.walkstatrnd == 1 then
-					state_mgr.set_state(npc,"choose",nil,nil,{look_object = self.target},{animation = true})
+					state_mgr.set_state(npc,"choose",nil,nil,trade_target,trade_emerg)
 				else
 					if self.handshake == false then
-						state_mgr.set_state(npc,"norm_hello_0",nil,nil,{look_object = self.target},{animation = true})
+						state_mgr.set_state(npc,"norm_hello_0",nil,nil,trade_target,trade_emerg)
 						self.handshake = true
 					end
 				end

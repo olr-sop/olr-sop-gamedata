@@ -458,17 +458,15 @@ end
 -- измененяет потери в лагере.
 -- вызывается из gulag:update() и smart_terrain.on_death()
 function gulag:update_objs()
-	local obj, cl_obj, online
+	local cl_obj
 
 	for obj_id, npc_info in pairs( self.npc_info ) do
-		cl_obj = level.object_by_id( obj_id )
-		online = cl_obj ~= nil
-
-		if self.Object[obj_id] ~= true and not online then
-			self:object_setup_offline( obj_id )
+		if self.Object[obj_id] ~= true then
+			cl_obj = level.object_by_id( obj_id )
+			if not cl_obj then
+				self:object_setup_offline( obj_id )
+			end
 		end
-
-		--obj = cl_obj or npc_info.se_obj
 	end
 end
 
@@ -1223,7 +1221,7 @@ end
 -- TODO серверные объекты
 function gulag:set_relation( relation, target_obj )
 	for obj_id, obj in pairs( self.Object ) do
-		if obj ~= true and level.object_by_id( obj_id ) ~= nil then
+		if obj ~= true then
 			obj:set_relation( relation, target_obj )
 		end
 	end
@@ -1231,7 +1229,7 @@ end
 
 function gulag:set_goodwill( relation, target_obj )
 	for obj_id, obj in pairs( self.Object ) do
-		if obj ~= true and level.object_by_id( obj_id ) ~= nil then
+		if obj ~= true then
 			obj:set_community_goodwill( goodwill, target_obj )
 		end
 	end
@@ -1241,7 +1239,6 @@ end
 function gulag:npc_is_enemy_to_anybody( target_obj )
 	for obj_id, obj in pairs( self.Object ) do
 		if obj ~= true and
-		   level.object_by_id( obj_id ) ~= nil and
 		   obj:relation( target_obj ) == game_object.enemy
 		then
 			return true
@@ -1258,9 +1255,7 @@ function gulag:get_nearest_online_obj( pos )
 	local d
 
 	for obj_id, obj in pairs( self.Object ) do
-		obj = level.object_by_id( obj_id )
-
-		if obj then
+		if obj ~= true then
 			d = obj:position():distance_to_sqr( pos )
 
 			if d < min_dist then

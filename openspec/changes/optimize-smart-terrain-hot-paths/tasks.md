@@ -44,9 +44,13 @@
 ## 7. Проверка
 
 - [x] 7.1 `validate.py`/`luac`; `enc.ps1 detect` изменённых файлов.
-- [ ] 7.2 Обычный Бар: 10 с, `[PROF]`, `stat_log`, нет ошибок.
+- [x] 7.2 Обычный Бар: 10 с, `[PROF]`, `stat_log`, нет ошибок.
+  (2026-11-21: 24 прогона `bar_crowd`, 36–51 NPC; см.
+  `docs/internal/scripts/27_perf_2026-11-21.md`.)
 - [ ] 7.3 50 на 50 (231 NPC): сравнить FPS, `smart_terrain.enabled`,
   `is_elimination_active`, `is_gulag_available`.
+  Частично: 153–178 NPC, FPS 73–134, `smart.enabled` 342 мс / 10 с;
+  231 NPC и elimination-замер ещё не сняты.
 - [ ] 7.4 Старый сейв, загрузка/сохранение, смарты/гулаги/elimination.
 - [ ] 7.5 Проверить, что NPC занимают смарты; elimination не обходится
   не-эксклюзивными.

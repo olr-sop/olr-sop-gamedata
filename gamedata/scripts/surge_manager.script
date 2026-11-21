@@ -482,6 +482,11 @@ function CSurgeManager:update()
 	if not (self.started) then
 		self.loaded = false
 
+		if (time_global() < (self.start_check_time or 0)) then
+			return
+		end
+		self.start_check_time = time_global() + 1000
+
 		local g_time = game.get_game_time()
 
 		if (self.time_forwarded) then
@@ -500,11 +505,6 @@ function CSurgeManager:update()
 		if (elapsed < self._delta) then
 			return
 		end
-
-		if (time_global() < (self.start_check_time or 0)) then
-			return
-		end
-		self.start_check_time = time_global() + 1000
 
 		if (xr_logic.pick_section_from_condlist(db.actor, nil, self.condlist) ~= "true") then
 			log1("---> surge: actor condlist ~= true")
@@ -536,6 +536,8 @@ function CSurgeManager:update()
 		end
 	end
 
+	local fade = self:surge_fade_progress()
+
 	-- Громкость гула: разгон к t4, затухание от t4, затем тихий фон до конца выброса
 	if (self.blowout_sound) then
 		local up = 1
@@ -547,8 +549,8 @@ function CSurgeManager:update()
 				up = 0.05
 			end
 		end
-		local vol = up * (1 - self:surge_fade_progress())
-		if (self:surge_fade_progress() >= 1) then
+		local vol = up * (1 - fade)
+		if (fade >= 1) then
 			vol = SURGE_RUMBLE_FLOOR
 		end
 		xr_sound_cop.set_volume_sound_looped(db.actor:id(), "blowout_rumble", vol)
@@ -571,7 +573,7 @@ function CSurgeManager:update()
 				self.quake_kick_t0 = nil
 			end
 		end
-		quake_progress = (quake_progress + kick) * (1 - self:surge_fade_progress())
+		quake_progress = (quake_progress + kick) * (1 - fade)
 		if (quake_progress > 1) then
 			quake_progress = 1
 		end
@@ -580,7 +582,7 @@ function CSurgeManager:update()
 	end
 
 	-- Полное затухание: гасим тряску и снимаем cam; гул остаётся тихим фоном до конца
-	if (self:surge_fade_progress() >= 1) and not (self.fade_done) and (self.second_message_given or self.blowout_sound) then
+	if (fade >= 1) and not (self.fade_done) and (self.second_message_given or self.blowout_sound) then
 		self.fade_done = true
 		if (self.second_message_given) then
 			xr_sound_cop.stop_sound_looped(db.actor:id(), "surge_earthquake_sound_looped")

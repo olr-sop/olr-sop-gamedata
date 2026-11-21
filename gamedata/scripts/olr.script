@@ -679,23 +679,15 @@ function check_memory()
     if device().precache_frame > 1 then
         return
     end
-    
-    local MEMORY_WARNING_KB = 50000  -- 50 MB (но в KB)
-    local MEMORY_CRITICAL_KB = 60000 -- 60 MB (но в KB)
-    
+
+    local MEMORY_CRITICAL_KB = 60000 -- 60 MB in KB
+
     local memuse_kb = collectgarbage("count")
-    --log1(string.format("~ [WARN] LUA MEMORY USAGE: [%d KB] (%.2f MB)", memuse_kb, memuse_kb / 1024))
-    
-    if memuse_kb > MEMORY_WARNING_KB then
-        -- Выполняем полный цикл сборки мусора
-        collectgarbage("collect")
-        memuse_kb = collectgarbage("count")
-        
-        if memuse_kb > MEMORY_CRITICAL_KB then
-            local memuse_mb = memuse_kb / 1024
-            log1(string.format("~ [WARN] POSSIBLE MEMORY LEAK! MEMORY USAGE: [%.2f MB]", memuse_mb))
-            --news_manager.send_tip(db.actor, "AHTUNG MEMORY LEAK!!! "..string.format("%.2f", memuse_mb).." MB", nil, "sos", 10000)
-        end
+    -- Full collect used to run here every 25 s and caused a spike.
+    -- LuaJIT collects garbage itself; count is diagnostic only.
+    if memuse_kb > MEMORY_CRITICAL_KB then
+        local memuse_mb = memuse_kb / 1024
+        log1(string.format("~ [WARN] POSSIBLE MEMORY LEAK! MEMORY USAGE: [%.2f MB]", memuse_mb))
     end
 end
 

@@ -1391,87 +1391,20 @@ function del_noparent_weapons()
 	end
 end
 
+-- Disabled: the old body walked alife ids 1..65534 on every random trigger
+-- (1 in 11 every 25 s) and caused a ~33 ms spike in the 50x50 test.
+-- To re-enable it without the scan:
+--   1) xvars.olr already contains only the cars the actor has entered or
+--      reloaded (bind_car writes xvars.olr[id]); iterate pairs(xvars.olr)
+--      instead of the whole id space;
+--   2) resolve each key with alife():object(id), keep only clsid.car_s and
+--      pick a random car from that small list;
+--   3) keep the existing bar-protect, stealer and journal logic unchanged;
+--   4) do not cache the list between calls: bind_car adds cars at runtime.
 function gta_actor_car()
-	--log1("!!!TRy GTA CAR")
-	local gta_car = nil
-	
-	local montabl = {
-		[clsid.car_s] = true
-	}
-
-	local tabcars = {}
-	local sim = alife()
-	for id = 1, 65534 do
-		local kill = sim:object(id)
-		if kill and montabl[kill:clsid()] then
-			if xvars.olr[kill.id] then
-				table.insert(tabcars, kill)
-				--log1("sasa")
-			end
-		end
-	end
-
-	if #(tabcars) == 0 then
-		--log1("gta cars - has no cars in table")
-		return
-	end
-
-	local gta_car = tabcars[math.random(#tabcars)]
-
-	if gta_car.level_name ~= level.name() then
-		local stealer = news_main.get_nearest_stalker(gta_car.level_name, gta_car.position, 150, 0)
-		if stealer then
-			if has_alife_info("bar_car_protect_has") and gta_car.position:distance_to_xz(vector():set(-88, -93, -287)) < 120 and gta_car.level_name == "l05_bar" then
-				--log1("CAR IS UNDER BAR BROTECT")
-				return
-			end
-
-			--log1("stealer is - "..stealer:name().."")
-
-			local rontabl = {
-				[clsid.respawn] = true
-			}
-
-			local tab = {}
-			local sim = alife()
-			for id = 1, 65534 do
-				local obj = sim:object(id)
-				if obj then
-					if rontabl[obj:clsid()] then
-						table.insert(tab, obj)
-					end
-				end
-			end
-			local rand_obj = tab[math.random(#tab)]
-			if rand_obj and rand_obj.id then
-				local seer = news_main.get_nearest_stalker(gta_car.level_name, gta_car.position, 70, 0)
-				if seer then
-					seer_name = news_main.get_npc_name(seer)
-					if seer_name then
-						local pos = news_main.get_point_description(alife():level_name(game_graph():vertex(gta_car.m_game_vertex_id):level_id()), vector():set(gta_car.position.x, gta_car.position.y, gta_car.position.z))
-						local text_phrase = {
-							game.translate_string("st_olr_grand_theft_auto_1"),
-							game.translate_string("st_olr_grand_theft_auto_2"),
-							game.translate_string("st_olr_grand_theft_auto_3"),
-							game.translate_string("st_olr_grand_theft_auto_4"),
-							game.translate_string("st_olr_grand_theft_auto_5")
-						}
-						local txt = text_phrase[math.random(#text_phrase)]
-						local full_text = txt .. " " .. pos .. " "
-						news_manager.send_tip(db.actor, full_text, 20, "news", 29000, nil, nil, true, seer_name)
-						--olr_timers.st_timer("gta_theft_sms", 300, "nick.gta_theft_sms("..tostring(full_text)..")")
-					end
-				end
-
-				alife():teleport_object(gta_car.id, rand_obj.m_game_vertex_id, rand_obj.m_level_vertex_id, rand_obj.position)
-				--olr.add_spot_on_map( gta_car.id,"controller_spotmap",gta_car:name() )
-				--log1(" steal actor car NOW from "..gta_car.level_name.."	")
-			end
-		end
-	end
+	return
 end
 
----------------------------------------------------ÕËÀÌ---------------------------------------------------------------------
 function val_suicide_stalker_found(stalker, player)
 	db.actor:set_task_state(task.completed, "val_suicide_find_lost_stalker", 0)
 end

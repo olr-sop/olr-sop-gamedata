@@ -447,11 +447,97 @@ local function pass_obj(id)
 	return o or nil
 end
 
+local offline_pass = nil
+local OFFLINE_BATCH = 10
+
+local function stop_offline_pass()
+	offline_pass = nil
+	pass_objs = nil
+end
+
+function reset_offline_pass()
+	stop_offline_pass()
+end
+
+local function dispatch_offline_event(victim, vdata)
+	if #(vdata.weapons.seen) > 0 then
+		this.on_weapons_found(victim, vdata)
+		return true
+	elseif #(vdata.documents) > 0 then
+		this.on_document_found(victim, vdata)
+		return true
+	elseif #(vdata.inv_boxes) > 0 then
+		this.on_inv_boxes_found(victim, vdata)
+		return true
+	elseif #(vdata.monsters) > 0 then
+		this.on_monsters_found(victim, vdata)
+		return true
+	elseif #(vdata.artefacts) > 0 then
+		this.on_artifacts_found(victim, vdata)
+		return true
+	elseif #(vdata.anoms) > 0 then
+		this.on_anoms_found(victim, vdata)
+		return true
+	elseif #(vdata.enemies) > 0 then
+		this.on_enemies_found(victim, vdata)
+		return true
+	elseif #(vdata.corpses.stalkers) > 0 then
+		this.on_npc_corpses_found(victim, vdata)
+		return true
+	elseif #(vdata.corpses.monsters) > 0 then
+		this.on_monster_corpses_found(victim, vdata)
+		return true
+	elseif items[victim.id] and #(items[victim.id]) > 0 then
+		this.process_trade(victim)
+		return true
+	end
+	return false
+end
+
+local function process_offline_batch(limit)
+	if not offline_pass then return end
+	local pass = offline_pass
+	pass_objs = {}
+	local stop = false
+
+	for i = 1, limit do
+		if pass.index > pass.take then break end
+		local rec = pass.stl[pass.pool[pass.index]]
+		pass.index = pass.index + 1
+		if rec then
+			local victim = pass_obj(rec.id)
+			if victim and not victim.online and victim.health and victim.can_switch_online
+			   and victim:health() > 0 and victim:can_switch_online() and victim:name() == rec.name then
+				local vdata = collect_info(victim, pass.level)
+				if dispatch_offline_event(victim, vdata) then
+					stop = true
+					break
+				end
+			end
+		end
+	end
+
+	pass_objs = nil
+	if stop or pass.index > pass.take then
+		stop_offline_pass()
+		return
+	end
+	if olr_timers and olr_timers.st_timer_game then
+		olr_timers.st_timer_game("amk_offline_batch", 1, "amk_offline_alife.continue_offline()")
+	else
+		stop_offline_pass()
+	end
+end
+
+function continue_offline()
+	process_offline_batch(OFFLINE_BATCH)
+end
+
 function offline_alife(lvl)
-	local tostr = tostring
-	--log1(" CRASH offline_alife 1")
+	if offline_pass then return end
+
+	local oflmaps
 	if not has_alife_info("bun_antenna_off") then
-		--log1(" north maps")
 		oflmaps = {
 			"l01_escape",
 			"l02_garbage",
@@ -465,7 +551,6 @@ function offline_alife(lvl)
 			"l12_barrow_downs"
 		}
 	else
-		--log1(" sever maps")
 		oflmaps = {
 			"l01_escape",
 			"l02_garbage",
@@ -485,129 +570,34 @@ function offline_alife(lvl)
 		}
 	end
 
-	--log1(" CRASH offline_alife 2")
-
+	local lname
 	if lvl then
 		lname = lvl
 	else
-		lname = oflmaps[math.random(#(oflmaps))]
+		lname = oflmaps[math.random(#oflmaps)]
 	end
-	--log1("Offline_alife lname - "..lname)
 
 	local st = 0
 	if off_npcs[lname] then
 		st = #(off_npcs[lname].stalkers)
 	end
+	if st <= 0 or not db.actor then return end
 
-	--log1("Offline_alife lname st - "..lname.." - "..st.."")
-	--log1(" CRASH offline_alife 3")
-
-	if st > 0 then
-		--log1(" CRASH offline_alife 4")
-
-		if db.actor then
-			local stl = off_npcs[lname].stalkers
-			local take = search_intensivity
-			if st < take then
-				take = st
-			end
-			local pool = {}
-			for i = 1, st do
-				pool[i] = i
-			end
-			for i = 1, take do
-				local j = math.random(i, st)
-				local tmp = pool[i]
-				pool[i] = pool[j]
-				pool[j] = tmp
-			end
-
-			pass_objs = {}
-			for npcl = 1, take do
-				local rnd = pool[npcl]
-				local victim = alife():object(stl[rnd].id)
-
-				if victim and not victim.online and victim.health and victim.can_switch_online and victim:health() > 0 and victim:can_switch_online() and victim:name() == stl[rnd].name then
-
-					--log1("ofl alife victim upd - "..victim:name().." -- "..lname.."")
-
-					--log1(" CRASH fr offline_alife 3")
-
-					local vdata = collect_info(victim, lname)
-
-					if #(vdata.weapons.seen) > 0 then
-						--log1(" CRASH fr offline_alife 4")
-						--log1("есть бесхозное оружие")
-						this.on_weapons_found(victim, vdata)
-						break --прерываем цикл - событие отработано
-					elseif #(vdata.documents) > 0 then
-						--log1(" CRASH fr offline_alife 5")
-						log1("есть доки")
-						this.on_document_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!ЕСТЬ ДОКИ!!!!! "..victim:name().." сейчас.", nil, "default", 9000)
-						break --прерываем цикл - событие отработано
-					elseif #(vdata.inv_boxes) > 0 then
-						--log1(" CRASH fr offline_alife 6")
-						--log1("есть контейнеры. Надо обыскать")
-						this.on_inv_boxes_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!есть контейнеры. Надо обыскать.!!!!! "..victim:name().."  сейчас.", nil, "default", 9000)
-						break --прерываем цикл - событие отработано
-					elseif #(vdata.monsters) > 0 then
-						--log1(" CRASH fr offline_alife 8")
-						--log1("есть монстрятина - видели, слышали, убили, сдохли...")
-						this.on_monsters_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!есть монстрятина - видели, слышали, убили, сдохли...!!!!! "..victim:name().."	 сейчас.", nil, "default", 9000)
-						break --прерываем цикл - событие отработано
-					elseif #(vdata.artefacts) > 0 then
-						--log1("есть арты")
-						this.on_artifacts_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!есть арты!!!!! "..victim:name().."	  сейчас.", nil, "default", 9000)
-						--log1(" CRASH fr offline_alife 9")
-						break --прерываем цикл - событие отработано
-					elseif #(vdata.anoms) > 0 then
-						--log1(" CRASH fr offline_alife 7")
-						--log1("есть аномалии!")
-						this.on_anoms_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!сть аномалии!!!!! "..victim:name().."	сейчас.", nil, "default", 9000)
-						break --прерываем цикл - событие отработано						
-					elseif #(vdata.enemies) > 0 then
-						--log1("есть вражина воюем нах!")
-						this.on_enemies_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!есть вражина!!!!! "..victim:name().."	 сейчас.", nil, "default", 9000)
-						--log1(" CRASH fr offline_alife 10")
-						break --прерываем цикл - событие отработано
-					elseif #(vdata.corpses.stalkers) > 0 then
-						--log1("есть труп сталкера")
-						this.on_npc_corpses_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!есть труп сталкера!!!!! "..victim:name().."   сейчас.", nil, "default", 9000)
-						--log1(" CRASH fr offline_alife 11")
-						break --прерываем цикл - событие отработано
-					elseif #(vdata.corpses.monsters) > 0 then
-						--log1("есть труп монстра")
-						this.on_monster_corpses_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!есть труп монстра!!!!! "..victim:name().."	  сейчас.", nil, "default", 9000)
-						--log1(" CRASH fr offline_alife 12")
-						break --прерываем цикл - событие отработано
-					elseif items[victim.id] and #(items[victim.id]) > 0 then
-						--попробуем продать всякого
-						--log1("Offline: lets trade")
-						this.process_trade(victim)
-						--log1("Offline: trade done")
-						--log1(" CRASH fr offline_alife 13")
-						break
-					else
-						--log1(" CRASH fr offline_alife 14")
-						--printf("__")
-					end
-				end
-			end
-			pass_objs = nil
-		end
+	local stl = off_npcs[lname].stalkers
+	local take = search_intensivity
+	if st < take then take = st end
+	local pool = {}
+	for i = 1, st do pool[i] = i end
+	for i = 1, take do
+		local j = math.random(i, st)
+		local tmp = pool[i]
+		pool[i] = pool[j]
+		pool[j] = tmp
 	end
-	--log1(" CRASH offline_alife 5")
-end
 
---собираем инфу о неписе
+	offline_pass = {level = lname, stl = stl, pool = pool, take = take, index = 1}
+	process_offline_batch(OFFLINE_BATCH)
+end
 
 function collect_info(victim, map)
 	local sim = alife()

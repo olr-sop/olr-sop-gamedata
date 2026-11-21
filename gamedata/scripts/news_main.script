@@ -53,6 +53,11 @@ table_spawned = {}
 table_killed_by_actor = {}
 spammers = {}
 
+local death_queue = {}
+local death_queue_max = 256
+local death_queue_frames = 3
+local death_queue_tick = 0
+
 local fnames={
 "st_news_manager_main_fnames_1",
 "st_news_manager_main_fnames_2",
@@ -296,6 +301,53 @@ end
 -- Собираем инфу о погибшем
 -- Собираем инфу о виновнике смерти
 -- Готовим сообщение
+
+function queue_death(victim, killer)
+	if not victim then return end
+	if not IsStalker(victim) then return end
+	local vid = victim.id
+	if type(vid) == "function" then vid = victim:id() end
+	if not vid then return end
+	local kid = nil
+	if killer then
+		kid = killer.id
+		if type(kid) == "function" then kid = killer:id() end
+	end
+	if #death_queue >= death_queue_max then
+		process_death_queue(1)
+	end
+	death_queue[#death_queue + 1] = {victim = vid, killer = kid}
+end
+
+function process_death_queue(limit)
+	limit = limit or 1
+	for i = 1, limit do
+		local item = table.remove(death_queue, 1)
+		if not item then break end
+		local victim = level.object_by_id(item.victim)
+		if victim then
+			local killer = item.killer and level.object_by_id(item.killer) or nil
+			on_death(victim, killer)
+		end
+	end
+end
+
+function reset_death_queue()
+	death_queue = {}
+	death_queue_tick = 0
+end
+
+function update_death_queue()
+	if #death_queue == 0 then
+		death_queue_tick = 0
+		return
+	end
+	death_queue_tick = death_queue_tick + 1
+	if death_queue_tick < death_queue_frames then return end
+	death_queue_tick = 0
+	process_death_queue(1)
+end
+
 function on_stalker_death(victim_, killer_)
 	if (victim_ == nil) then
 		return

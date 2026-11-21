@@ -361,8 +361,8 @@ function motivator_binder:death_callback(victim, who)
 		end
 	end
 
-	if (news_main and news_main.on_death) then
-		news_main.on_death(victim, who)
+	if (news_main and news_main.queue_death) then
+		news_main.queue_death(victim, who)
 	end
 
 	--log1("npc death end done")
@@ -390,10 +390,13 @@ function motivator_binder:use_callback(obj, who)
 end
 
 function motivator_binder:update(delta)
-
+    local __perf = rawget(_G, "olr_perf")
+    if __perf then __perf.scope_begin("npc.base") end
     object_binder.update(self, delta)
+    if __perf then __perf.scope_end("npc.base") end
 
     -- первый апдейт старт
+    if __perf and self.first_update == false then __perf.scope_begin("npc.first") end
     if self.first_update == false then
         if self.object:alive() == false then
             -- фикс физики умерших в оффлайне
@@ -425,6 +428,7 @@ function motivator_binder:update(delta)
 
         self.first_update = true
     end
+    if __perf and self.first_update == true then __perf.scope_end("npc.first") end
     -- первый апдейт end
 
     if time_global() - self.last_update > 1500 then

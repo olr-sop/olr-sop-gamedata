@@ -84,6 +84,32 @@ end
 -- mandatory - поле обязательно должно быть задано
 --
 -- Возвращает true или false
+-- Кэш успешных чтений LTX: ini -> section -> field -> value.
+-- Слабые ключи, чтобы не держать uni-объекты после выгрузки.
+local cfg_cache = setmetatable({}, { __mode = "k" })
+
+local function cfg_cache_get( char_ini, section, field )
+	local by_section = cfg_cache[char_ini]
+	if not by_section then return nil end
+	local by_field = by_section[section]
+	if not by_field then return nil end
+	return by_field[field]
+end
+
+local function cfg_cache_set( char_ini, section, field, value )
+	local by_section = cfg_cache[char_ini]
+	if not by_section then
+		by_section = {}
+		cfg_cache[char_ini] = by_section
+	end
+	local by_field = by_section[section]
+	if not by_field then
+		by_field = {}
+		by_section[section] = by_field
+	end
+	by_field[field] = value
+end
+
 function cfg_get_bool(char_ini, section, field, object, mandatory, default_val)
 	if mandatory == nil then
 		abort("section '%s': wrong arguments order in call to cfg_get_bool", section)
@@ -91,7 +117,10 @@ function cfg_get_bool(char_ini, section, field, object, mandatory, default_val)
 	
 	--printf("DEBUG: conf_get_bool: section='%s', field='%s'", section, field)
 	if section and char_ini:section_exist(section) and char_ini:line_exist(section, field) then
+		local cached = cfg_cache_get( char_ini, section, field )
+		if cached ~= nil then return cached end
 		local ret = char_ini:r_bool(section, field)
+		cfg_cache_set( char_ini, section, field, ret )
 		return ret
 	end
 	if not mandatory then
@@ -137,7 +166,11 @@ function cfg_get_number(char_ini, section, field, object, mandatory, default_val
 
 	--printf("DEBUG: conf_get_number: section='%s', field='%s'", section, field)
 	if section and char_ini:section_exist(section) and char_ini:line_exist(section, field) then
-		return char_ini:r_float(section, field)
+		local cached = cfg_cache_get( char_ini, section, field )
+		if cached ~= nil then return cached end
+		local ret = char_ini:r_float(section, field)
+		cfg_cache_set( char_ini, section, field, ret )
+		return ret
 	end
 	if not mandatory then
 		return default_val

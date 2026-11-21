@@ -434,6 +434,19 @@ function update_npc_tables()
 end
 
 --генерируем оффлайн события
+local pass_objs = nil
+
+local function pass_obj(id)
+	if not id then return nil end
+	if not pass_objs then pass_objs = {} end
+	local o = pass_objs[id]
+	if o == nil then
+		o = alife():object(id) or false
+		pass_objs[id] = o
+	end
+	return o or nil
+end
+
 function offline_alife(lvl)
 	local tostr = tostring
 	--log1(" CRASH offline_alife 1")
@@ -509,6 +522,7 @@ function offline_alife(lvl)
 				pool[j] = tmp
 			end
 
+			pass_objs = {}
 			for npcl = 1, take do
 				local rnd = pool[npcl]
 				local victim = alife():object(stl[rnd].id)
@@ -587,12 +601,14 @@ function offline_alife(lvl)
 					end
 				end
 			end
+			pass_objs = nil
 		end
 	end
 	--log1(" CRASH offline_alife 5")
 end
 
 --собираем инфу о неписе
+
 function collect_info(victim, map)
 	local sim = alife()
 	--local pt = profile_timer()
@@ -613,7 +629,7 @@ function collect_info(victim, map)
 	if wp > 0 then
 		for w = 1, wp do
 			if off_npcs[map].weapons[w] then
-				local www = sim:object(off_npcs[map].weapons[w].id)
+				local www = pass_obj(off_npcs[map].weapons[w].id)
 				if www and www:name() == off_npcs[map].weapons[w].name then
 					if www.parent_id == victim.id then
 						table.insert(vdata.weapons.own, {id = www.id, name = www:name()})
@@ -622,7 +638,7 @@ function collect_info(victim, map)
 							vdata.fire_power = fp
 						end
 					elseif www:can_switch_online() and victim.position:distance_to(www.position) < look_radius and sobj_is_far(www, to_actor) then
-						if www.parent_id == nil or www.parent_id == 65535 or (sim:object(www.parent_id) and sim:object(www.parent_id):section_name() == "inventory_box") then
+						if www.parent_id == nil or www.parent_id == 65535 or (pass_obj(www.parent_id) and pass_obj(www.parent_id):section_name() == "inventory_box") then
 							table.insert(vdata.weapons.seen, {id = www.id, name = www:name()})
 						end
 					end
@@ -642,7 +658,7 @@ function collect_info(victim, map)
 	if #(off_npcs[map].stalkers) > 0 then
 		for a = 1, #(off_npcs[map].stalkers) do
 			if off_npcs[map].stalkers[a] then
-				local opponent = sim:object(off_npcs[map].stalkers[a].id)
+				local opponent = pass_obj(off_npcs[map].stalkers[a].id)
 				if opponent and opponent.id ~= victim.id and opponent.health and opponent.can_switch_online and opponent:can_switch_online() and opponent:name() == off_npcs[map].stalkers[a].name then
 					if victim.position:distance_to(opponent.position) < look_radius then
 						if opponent:health() > 0 then
@@ -673,7 +689,7 @@ function collect_info(victim, map)
 		if #(off_npcs[map].monsters) > 0 then
 			for a = 1, #(off_npcs[map].monsters) do
 				if off_npcs[map].monsters[a] then
-					local monster = sim:object(off_npcs[map].monsters[a].id)
+					local monster = pass_obj(off_npcs[map].monsters[a].id)
 					if monster and monster.health and monster.can_switch_online and monster:can_switch_online() and monster:name() == off_npcs[map].monsters[a].name and victim.position:distance_to(monster.position) < look_radius then
 						if monster:health() > 0 then
 							table.insert(vdata.monsters, {id = monster.id, name = monster:name()})
@@ -695,7 +711,7 @@ function collect_info(victim, map)
 		if #(off_npcs[map].anoms) > 0 then
 			for a = 1, #(off_npcs[map].anoms) do
 				if off_npcs[map].anoms[a] then
-					local anom = sim:object(off_npcs[map].anoms[a].id)
+					local anom = pass_obj(off_npcs[map].anoms[a].id)
 					if (anom and anom.can_switch_online and anom:can_switch_online() and anom:name() == off_npcs[map].anoms[a].name and victim.position:distance_to_sqr(anom.position) < look_radius_anom and sobj_is_far(anom, to_actor)) then
 						table.insert(vdata.anoms, {id = anom.id, name = anom:name()})
 						--log1("составляем список anom в зоне  видимости "..anom:name().." ")
@@ -712,9 +728,9 @@ function collect_info(victim, map)
 		if #(off_npcs[map].artefacts) > 0 then
 			for a = 1, #(off_npcs[map].artefacts) do
 				if off_npcs[map].artefacts[a] then
-					local artefact = sim:object(off_npcs[map].artefacts[a].id)
+					local artefact = pass_obj(off_npcs[map].artefacts[a].id)
 					if (artefact and artefact.can_switch_online and artefact:can_switch_online() and artefact:name() == off_npcs[map].artefacts[a].name and victim.position:distance_to(artefact.position) < look_radius_arts and sobj_is_far(artefact, to_actor)) then
-						if artefact.parent_id == nil or artefact.parent_id == 65535 or (sim:object(artefact.parent_id) and (sim:object(artefact.parent_id):section_name() == "inventory_box" or (sim:object(artefact.parent_id):clsid() > 172 and sim:object(artefact.parent_id):clsid() < 180))) then
+						if artefact.parent_id == nil or artefact.parent_id == 65535 or (pass_obj(artefact.parent_id) and (pass_obj(artefact.parent_id):section_name() == "inventory_box" or (pass_obj(artefact.parent_id):clsid() > 172 and pass_obj(artefact.parent_id):clsid() < 180))) then
 							table.insert(vdata.artefacts, {id = artefact.id, name = artefact:name()})
 							--log1("составляем список артов в зоне	видимости "..artefact:name().." ")
 							--news_manager.send_tip(db.actor, "составляем список артов в зоне  видимости "..artefact:name().."", nil, "default", 9000)
@@ -731,9 +747,9 @@ function collect_info(victim, map)
 		if #(off_npcs[map].documents) > 0 then
 			for a = 1, #(off_npcs[map].documents) do
 				if off_npcs[map].documents[a] then
-					local document = sim:object(off_npcs[map].documents[a].id)
+					local document = pass_obj(off_npcs[map].documents[a].id)
 					if (document and document.can_switch_online and document:can_switch_online() and document:name() == off_npcs[map].documents[a].name and victim.position:distance_to(document.position) < look_radius_document and sobj_is_far(document, to_actor)) then
-						if document.parent_id == nil or document.parent_id == 65535 or (sim:object(document.parent_id) and (sim:object(document.parent_id):section_name() == "inventory_box" or (sim:object(document.parent_id):clsid() > 172 and sim:object(document.parent_id):clsid() < 180))) then
+						if document.parent_id == nil or document.parent_id == 65535 or (pass_obj(document.parent_id) and (pass_obj(document.parent_id):section_name() == "inventory_box" or (pass_obj(document.parent_id):clsid() > 172 and pass_obj(document.parent_id):clsid() < 180))) then
 							table.insert(vdata.documents, {id = document.id, name = document:name()})
 							--log1("составляем список document в зоне  видимости "..document:name().." для НПС - "..victim:name().." ")
 							--news_manager.send_tip(db.actor, "составляем список document в зоне  видимости "..document:name().."", nil, "default", 9000)
@@ -750,7 +766,7 @@ function collect_info(victim, map)
 		if #(off_npcs[map].inv_boxes) > 0 then
 			for a = 1, #(off_npcs[map].inv_boxes) do
 				if off_npcs[map].inv_boxes[a] then
-					local inv_box = sim:object(off_npcs[map].inv_boxes[a].id)
+					local inv_box = pass_obj(off_npcs[map].inv_boxes[a].id)
 					if (inv_box and inv_box.can_switch_online and inv_box:can_switch_online() and inv_box:name() == off_npcs[map].inv_boxes[a].name and victim.position:distance_to(inv_box.position) <= look_radius_box and sobj_is_far(inv_box, to_actor)) then
 						local zdist = victim.position:distance_to(inv_box.position) / 100
 						local rndcont = math.random()
@@ -2064,6 +2080,8 @@ function get_weapon_firepower(wpn)
 	local result = 0
 	if (wpn and isWeapon(wpn)) then
 		local sect = wpn:section_name()
+		local cached = wpn_fp[sect]
+		if cached then return cached.frp end
 		if not grenades_types[sect] then
 			local priority = utils.cfg_get_number(ini_sys, wpn:section_name(), "ef_weapon_type", wpn, false, 1)
 			local priority2 = utils.cfg_get_number(ini_sys, wpn:section_name(), "ef_main_weapon_type", wpn, false, 0)

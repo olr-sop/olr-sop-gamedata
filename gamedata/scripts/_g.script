@@ -647,23 +647,40 @@ end
 -- Используется в OLR
 
 function save_xvars(name, value)
-	xvars.olr[name] = value
-	if xvars.olr[name] ~= value then
-		abort("ошибка при сохранении переменной xvars")
-	end                                         
-end
+	if not xvars.olr then
+		xvars.olr = {}
+	end
 
-function load_xvars(name, value_if_not_found)  
-	local res = xvars.olr[name] 
-	if res ~= nil then
-		return res 
-	else
-		return xvars[name] or value_if_not_found         
+	xvars.olr[name] = value
+
+	local value_type = type(value)
+	if value_type ~= "table" and value_type ~= "function" and value_type ~= "userdata" then
+		if xvars.olr[name] ~= value then
+			abort("ошибка при сохранении переменной xvars")
+		end
 	end
 end
 
+function load_xvars(name, value_if_not_found)
+	if xvars.olr then
+		local res = xvars.olr[name]
+		if res ~= nil then
+			return res
+		end
+	end
+
+	local res = xvars[name]
+	if res ~= nil then
+		return res
+	end
+
+	return value_if_not_found
+end
+
 function del_xvars(name)
-	xvars.olr[name] = nil
+	if xvars.olr then
+		xvars.olr[name] = nil
+	end
 end
 
 function GetLevelVertexes(level)

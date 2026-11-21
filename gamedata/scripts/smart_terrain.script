@@ -453,42 +453,28 @@ end
 -- TODO а если в начале эксклюзивный, а потом в любой?
 -- вариант: any=condlist
 function se_smart_terrain:obj_accepts_smart_terrain( obj )
-	if obj.smart_terrain_conditions then
-		local any_exclusive = false
-		local s
-
-		for name, condlist in pairs(obj.smart_terrain_conditions) do
-			s = xr_logic.pick_section_from_condlist( db.actor_proxy, obj, condlist )
-
-			if s ~= nil then
-				if name == "none" then				
-					return disagreed
-			 	elseif name == self:name() then
---					if obj:name() == "esc_wolf" then
---						printf("[%s] obj_accepts_smart_terrain[%s] = agreed_exclusive", self:name(), obj:name())
---					end
-					return agreed_exclusive
-				end
-			else
-				-- Если текущий смарттеррейн эксклюзивный и недоступен
-				if name == self:name() then
-					return disagreed
-				end
+	local t = obj.smart_terrain_conditions
+	if t then
+		-- Сначала проверяем эксклюзивность именно этого смарта.
+		-- Остальные условия из [smart_terrains] на результат не влияют,
+		-- поэтому не вычисляем их на каждый вызов enabled.
+		-- При одновременно истинных none и self приоритет у self:
+		-- эксклюзивный смарт доступен, значит идём в него.
+		local self_cond = t[self:name()]
+		if self_cond then
+			if xr_logic.pick_section_from_condlist( db.actor_proxy, obj, self_cond ) ~= nil then
+				return agreed_exclusive
 			end
+			-- Если текущий смарттеррейн эксклюзивный и недоступен
+			return disagreed
 		end
 
-		-- Надо убедиться что эксклюзивный смарттеррейн доступен, прежде чем запрещать все остальные
---		if any_exclusive then
---			if obj:name() == "gar_bandit_agr_10" then
---				printf("[%s] obj_accepts_smart_terrain[%s] = disagreed. excl=%s", self:name(), obj:name(), tostring(any_exclusive))
---			end
---			return disagreed
---		end
+		-- Общий запрет всех смартов.
+		local none_cond = t.none
+		if none_cond and xr_logic.pick_section_from_condlist( db.actor_proxy, obj, none_cond ) ~= nil then
+			return disagreed
+		end
 	end
-
---	if obj:name() == "esc_wolf" then
---		printf("[%s] obj_accepts_smart_terrain[%s] = agreed", self:name(), obj:name())
---	end
 
 	return agreed
 end
@@ -499,37 +485,28 @@ end
 function se_smart_terrain:enabled(obj)
 	-- DEBUG
 	if self.disabled then
---		printf("[smart_terrain %s] DISABLED obj=%s (self.disabled)", self:name(), obj:name())
 		return false
 	end
-	--------
+
 	self:register_if_needed()
 	self:initialize_if_needed()
 
-	if self:is_elimination_active() then
+	if not self:is_gulag_available() then
 		return false
 	end
 
-	if self:is_gulag_available() and not self.population_locked then
-		local b = self:obj_accepts_smart_terrain( obj )
-		local a = self:smart_terrain_accepts_obj( obj, b )
-
---		if obj:name() == "esc_wolf" then
---			if a == true then
---				printf("[smart_terrain %s] ENABLED obj=%s exclusive=%s", self:name(), obj:name(), tostring(b))
---			else
---				printf("[smart_terrain %s] DISABLED obj=%s  accept_obj = %s", self:name(), obj:name(), tostring(b))
---			end
---		end
-
-		return a
-	else
-
---		if obj:name() == "esc_wolf" then
---			printf("[smart_terrain %s] DISABLED not_enabled", self:name())
---		end
+	if self.population_locked then
 		return false
 	end
+
+	-- Дешёвый фильтр по группировке до вычисления condlist-ов.
+	local community = self:get_obj_community( obj )
+	if self.accepted_communities and not self.accepted_communities[community] then
+		return false
+	end
+
+	local b = self:obj_accepts_smart_terrain( obj )
+	return self:smart_terrain_accepts_obj( obj, b )
 end
 
 -- возвращает меру подходящести персонажа смарттерейну.

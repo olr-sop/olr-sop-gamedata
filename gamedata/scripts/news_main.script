@@ -143,13 +143,26 @@ local snames={
 }
 
 
+local tr_cache = {}
+
+local function tr(key)
+	if key == nil then return "" end
+	local v = tr_cache[key]
+	if v == nil then
+		v = game.translate_string(key)
+		tr_cache[key] = v
+	end
+	return v
+end
+
+local npc_name_cache = {}
+
 function get_strings()
-	local name = game.translate_string(fnames[math.random(#(fnames))])
-	local sname = game.translate_string(snames[math.random(#(snames))])
+	local name = tr(fnames[math.random(#(fnames))])
+	local sname = tr(snames[math.random(#(snames))])
 	return name,sname
 end
 
--- Взвешенный рандом промежутка: bias > 1 смещает шансы к коротким значениям, 1 = обычный рандом
 function get_weighted_delay(min_v, max_v, bias)
 	if (max_v <= min_v) then return min_v end
 	local b = tonumber(bias) or delay_bias or 1
@@ -194,62 +207,57 @@ function init_check_news_timer() -- Вызывается один раз
 end
 
 function on_spawn_group(community, level, position, count, o_type)
-	if (community and level and position and count and o_type and o_type > 0) then
-		local name, sname = news_main.get_strings()
-		local s_author = name.." "..sname
-		local m_str = ""
-		local author = get_nearest_stalker(level, position, dist_seen, 0)
-		if (author) then
-			s_author = get_npc_name(author)
-		else
-			return
+	if not (community and level and position and count and o_type and o_type > 0) then
+		return
+	end
+	local m_str = ""
+
+	if o_type == 2 then
+		local coeff = 0.0
+		local mon = community
+		if mon == "" then return end
+		if mon == "karlik" or mon == "flesh" or mon == "dog" or mon == "pseudodog" or mon == "rat" or mon == "boar" or mon == "zombie" then
+			coeff = 0.15
+		elseif mon == "bloodsucker" or mon == "controller" or mon == "burer" or mon == "giant" or mon == "fracture" or mon == "chimera" then
+			coeff = 0.45
 		end
-		-- o_type = 1 - НПС
-		-- o_type = 2 - монстры
-		if(o_type == 2) then
-			local coeff = 0.0
-			local mon = community
-			if (mon == "") then return end
-			if (mon == "karlik" or mon == "flesh" or mon == "dog" or mon == "pseudodog" or mon == "rat" or mon == "boar" or mon == "zombie") then
-				coeff = 0.15
-			elseif (mon == "bloodsucker" or mon == "controller" or mon == "burer" or mon == "giant" or mon == "fracture" or mon == "chimera") then
-				coeff = 0.45				
+		if math.random() < (prob + coeff) then
+			local author = get_nearest_stalker(level, position, dist_seen, 0)
+			if not author then return end
+			if count == 1 then
+				m_str = format_template_spawn(level, position, get_monster_name_by_string(mon, 4))
+			else
+				m_str = format_template_spawn_group(level, position, get_monster_name_by_string(mon, 6), count)
 			end
-			local rnds = math.random()
-			if (rnds < (prob + coeff)) then
-				if (count == 1) then
-					m_str = format_template_spawn(level, position, get_monster_name_by_string(mon, 4))
-				else
-					m_str = format_template_spawn_group(level, position, get_monster_name_by_string(mon, 6), count)
+			do_news(m_str, get_npc_name(author), math.random(timer_spawn, timer_spawn * 5), 15, "news", author.id)
+		end
+
+	elseif o_type == 1 then
+		if math.random() < prob then
+			local zz = community
+			local m_who = ""
+			if zz and news_data.community_name[zz] then
+				if zz == "actor" or zz == "stalker" or zz == "dolg" or zz == "freedom"
+				 or zz == "sky" or zz == "trader" or zz == "monolith" then
+					return
 				end
-				do_news(m_str, s_author, math.random(timer_spawn, timer_spawn*5), 15, "news", author.id)
+				if count == 1 then
+					m_who = tr(news_data.community_name[zz][3])
+				else
+					m_who = tr(news_data.community_name[zz][4])
+				end
+			else
+				printf("on_spawn_group - empty community_name for " .. tostring(zz))
 			end
-		elseif (o_type == 1) then
-			local rnds = math.random()
-			if (rnds < prob) then
-				local zz = community
-				local m_who = ""
-				if (zz and news_data.community_name[zz]) then
-					if (zz == "actor" or zz == "stalker" or zz == "dolg" or zz == "freedom"
-					 or zz == "sky" or zz== "trader" or zz== "monolith") then -- это сталкер
-						return
-					end
-					if (count == 1) then
-						m_who = game.translate_string(news_data.community_name[zz][3])
-					else
-						m_who = game.translate_string(news_data.community_name[zz][4])
-					end
-				else
-					printf("on_spawn_group - empty community_name for "..zz)
-				end
-				if (m_who == "") then return end
-				if (count == 1) then
-					m_str = format_template_spawn(level, position, m_who)
-				else
-					m_str = format_template_spawn_group(level, position, m_who, count)					
-				end
-				do_news(m_str, s_author, math.random(timer_spawn, timer_spawn*5), 15, "news", author.id)
+			if m_who == "" then return end
+			local author = get_nearest_stalker(level, position, dist_seen, 0)
+			if not author then return end
+			if count == 1 then
+				m_str = format_template_spawn(level, position, m_who)
+			else
+				m_str = format_template_spawn_group(level, position, m_who, count)
 			end
+			do_news(m_str, get_npc_name(author), math.random(timer_spawn, timer_spawn * 5), 15, "news", author.id)
 		end
 	end
 end
@@ -487,7 +495,7 @@ end
 
 function get_level_name(level_, index)
 	if index == nil then index = 1 end
-	local m_s_level 
+	local m_s_level
 	if level_ == nil then
 		m_s_level = level.name()
 	else
@@ -496,22 +504,24 @@ function get_level_name(level_, index)
 	local m_tmp_str = ""
 	if news_data.level_name[m_s_level] ~= nil then
 		if (news_data.level_name[m_s_level][index] ~= nil) then
-			m_tmp_str = game.translate_string(news_data.level_name[m_s_level][index])..""
+			m_tmp_str = tr(news_data.level_name[m_s_level][index])
 		end
 	end
 	return m_tmp_str
 end
 
 function get_npc_name(obj)
-	local m_s_name = ""
-	if (obj) then
-		m_s_name = get_npc_real_name(obj)
+	if not obj then return "" end
+	local id = obj.id
+	if type(id) == "function" then id = obj:id() end
+	if id then
+		local cached = npc_name_cache[id]
+		if cached ~= nil then return cached end
 	end
-	if (m_s_name == nil) then
-		m_s_name = ""
-	end
-	if (m_s_name == "") then
-		--m_s_name = get_npc_community(obj)
+	local m_s_name = get_npc_real_name(obj) or ""
+	if m_s_name == nil then m_s_name = "" end
+	if id and m_s_name ~= "" then
+		npc_name_cache[id] = m_s_name
 	end
 	return m_s_name
 end
@@ -556,16 +566,16 @@ function get_object_name(obj)
 	if (isGameObject(obj) and obj.section) then
 		value	= utils.cfg_get_string(ini_sys, obj:section(), "inv_name", obj, false, "", "")
 		s_name = value
-		s_name = game.translate_string(s_name)
+		s_name = tr(s_name)
 		if string.find(obj:section(),"^af_") then
-			s_name = game.translate_string("st_news_manager_main_artifact").." "..s_name
+			s_name = tr("st_news_manager_main_artifact").." "..s_name
 		end
 	elseif (obj.section_name) then
 		value	= utils.cfg_get_string(ini_sys, obj:section_name(), "inv_name", obj, false, "", "")
 		s_name = value
-		s_name = game.translate_string(s_name)
+		s_name = tr(s_name)
 		if string.find(obj:section_name(),"^af_") then
-			s_name = game.translate_string("st_news_manager_main_artifact").." "..s_name
+			s_name = tr("st_news_manager_main_artifact").." "..s_name
 		end
 	end
 	if (s_name == nil) then s_name = "" end
@@ -700,7 +710,7 @@ function get_monster_name(obj, index)
 				m_n = ""
 			else
 				if (news_data.monster_classes[m_clsid][index] ~= nil) then
-					m_n = game.translate_string(news_data.monster_classes[m_clsid][index])
+					m_n = tr(news_data.monster_classes[m_clsid][index])
 				else
 					printf("Unknown monster name for class_id: "..m_clsid.." index="..index)
 				end
@@ -718,7 +728,7 @@ function get_monster_name_by_string(str, index)
 	if(str) then
 		for k, v in pairs(news_data.monster_classes) do
 			if (v and #(v)>=index and v[1] == str) then
-				m_n = game.translate_string(v[index])
+				m_n = tr(v[index])
 			end
 		end
 	end
@@ -751,7 +761,7 @@ function get_anomaly_name(obj, index)
 			for k,v in pairs(news_data.anomaly_classes) do
 				if string.find(m_type, k) then
 					if (v[index] ~= nil) then
-						m_n = game.translate_string(v[index])
+						m_n = tr(v[index])
 					end
 					break
 				end
@@ -1399,95 +1409,100 @@ function format_template_actor_seen_group(level_, position, class, count)
 end
 
 
+local point_cache = {}
+local point_prefix = {}
+
+local function get_points(level)
+	local cache = point_cache[level]
+	if cache then return cache end
+	cache = {}
+	local src = news_data.base_points[level]
+	if src then
+		for _, value in pairs(src) do
+			cache[#cache + 1] = {
+				pos   = vector():set(value["p"][1], value["p"][2], value["p"][3]),
+				text  = tr(value["text"]),
+				text0 = tr(value["text0"]),
+			}
+		end
+	end
+	point_cache[level] = cache
+	return cache
+end
+
 function get_point_description(level, point)
-	local m_s = ""
-	local dist = 10000
-	local angle = 0	
-	local m_tmp_str = ""
 	if (level == "l10u_bunker" or level == "l14_stancia" or level == "l14u_sarcofag" or level == "l15_generators") then
-		if (isRadarDeactivated() == false) then	return "" end
+		if (isRadarDeactivated() == false) then return "" end
 	end
-	if (level and news_data.level_name[level] ~= nil) then
-		if (news_data.level_name[level][2] ~= nil) then
-			m_tmp_str = game.translate_string(game.translate_string(news_data.level_name[level][2]).."")
+
+	local prefix = ""
+	if level then
+		prefix = point_prefix[level]
+		if prefix == nil then
+			local ln = news_data.level_name[level]
+			if ln and ln[2] then prefix = tr(ln[2]) end
+			point_prefix[level] = prefix
 		end
-	end	
-	if (level and news_data.base_points[level] and point) then
-	
-		local east = game.translate_string("st_news_manager_main_east")
-		local northeast = game.translate_string("st_news_manager_main_northeast")
-		local north = game.translate_string("st_news_manager_main_north")
-		local northwest = game.translate_string("st_news_manager_main_northwest")
-		local west = game.translate_string("st_news_manager_main_west")
-		local southwest = game.translate_string("st_news_manager_main_southwest")
-		local south = game.translate_string("st_news_manager_main_south")
-		local southeast = game.translate_string("st_news_manager_main_southeast")
-		local not_far_from = game.translate_string("st_news_manager_main_not_far_from")
-		local near = game.translate_string("st_news_manager_main_near")
-		local close_to = game.translate_string("st_news_manager_main_close_to")
-		
-		local m_str = ""
-		local m_str0 = ""
-		local m_point = nil
-		local m_dist = 0
-		local m_points = news_data.base_points[level]
-		local dx = 0
-		local dy = 0
-		local radians = 0
-		for key0, value in pairs(m_points) do
-			m_point = vector():set(value["p"][1],value["p"][2],value["p"][3])
-			if (m_point) then
-				m_dist = m_point:distance_to(point)
-				if m_dist < dist then
-					dist = m_dist
-					m_str = game.translate_string(value["text"])
-					m_str0 = game.translate_string(value["text0"])
-					dx = point.x - m_point.x
-					dy = point.z - m_point.z
-					radians = math.atan2(dy, dx)
-					if(radians) then
-						angle = radians * 57
-						if (angle < 0) then
-							angle = angle + 360
-						end
-						if (angle > 360) then
-							angle = angle - 360
-						end
-					end
-				end
+	end
+
+	if not (level and news_data.base_points[level] and point) then
+		return prefix
+	end
+
+	local points = get_points(level)
+	if #points == 0 then return prefix end
+
+	local dist = 10000
+	local angle = 0
+	local m_str = ""
+	local m_str0 = ""
+	for i = 1, #points do
+		local p = points[i]
+		local d = p.pos:distance_to(point)
+		if d < dist then
+			dist = d
+			m_str = p.text
+			m_str0 = p.text0
+			local dx = point.x - p.pos.x
+			local dy = point.z - p.pos.z
+			local radians = math.atan2(dy, dx)
+			if radians then
+				angle = radians * 57
+				if angle < 0 then angle = angle + 360 end
+				if angle > 360 then angle = angle - 360 end
 			end
 		end
-		if dist<= 20 then
-			m_s = m_tmp_str.." "..m_str0
-		elseif dist < 50 then
-			m_s = m_tmp_str.." "..near.." "..m_str
-		elseif dist < 100 then
-			m_s = m_tmp_str.." "..close_to.." "..m_str
-		else --Говорим, куда (север, юг...)
-			if (angle >= 330 or angle <= 30) then -- на востоке
-				m_s = m_tmp_str.." "..east.." "..m_str
-			elseif (angle >30 and angle <=60) then --северо-восток
-				m_s = m_tmp_str.." "..northeast.." "..m_str
-			elseif (angle >60 and angle <=120) then --север
-				m_s = m_tmp_str.." "..north.." "..m_str
-			elseif (angle >120 and angle <=150) then --северо-запад
-				m_s = m_tmp_str.." "..northwest.." "..m_str
-			elseif (angle >150 and angle <=210) then --запад
-				m_s = m_tmp_str.." "..west.." "..m_str
-			elseif (angle >210 and angle <=240) then --юго-запад
-				m_s = m_tmp_str.." "..southwest.." "..m_str
-			elseif (angle >240 and angle <= 300) then --юг
-				m_s = m_tmp_str.." "..south.." "..m_str
-			elseif (angle >300 and angle <=330) then --юго-восток
-				m_s = m_tmp_str.." "..southeast.." "..m_str
-			else
-				m_s = m_tmp_str.." "..not_far_from.." "..m_str
-			end
-		end
+	end
+
+	if dist <= 20 then
+		return prefix .. " " .. m_str0
+	elseif dist < 50 then
+		return prefix .. " " .. tr("st_news_manager_main_near") .. " " .. m_str
+	elseif dist < 100 then
+		return prefix .. " " .. tr("st_news_manager_main_close_to") .. " " .. m_str
+	end
+
+	local dir
+	if angle >= 330 or angle <= 30 then
+		dir = tr("st_news_manager_main_east")
+	elseif angle > 30 and angle <= 60 then
+		dir = tr("st_news_manager_main_northeast")
+	elseif angle > 60 and angle <= 120 then
+		dir = tr("st_news_manager_main_north")
+	elseif angle > 120 and angle <= 150 then
+		dir = tr("st_news_manager_main_northwest")
+	elseif angle > 150 and angle <= 210 then
+		dir = tr("st_news_manager_main_west")
+	elseif angle > 210 and angle <= 240 then
+		dir = tr("st_news_manager_main_southwest")
+	elseif angle > 240 and angle <= 300 then
+		dir = tr("st_news_manager_main_south")
+	elseif angle > 300 and angle <= 330 then
+		dir = tr("st_news_manager_main_southeast")
 	else
-		m_s = m_tmp_str
+		dir = tr("st_news_manager_main_not_far_from")
 	end
-	return m_s
+	return prefix .. " " .. dir .. " " .. m_str
 end
 
 function isGameObject(obj)
@@ -1532,24 +1547,31 @@ function get_object_levelname(obj)
 end
 
 function check_news()
+	local __perf = rawget(_G, "olr_perf")
 	-- выдать те новости, что успели собраться и сгрупироватся.
 	if table_spawned then
+		if __perf then __perf.scope_begin("news.spawned") end
 		for k, v in pairs(table_spawned) do	
 			on_spawn_group(v.community, v.level, v.position, v.count, v.o_type)
 		end
 		_g.clear_table(table_spawned)
+		if __perf then __perf.scope_end("news.spawned") end
 	end
 
 	if table_killed_by_actor then
+		if __perf then __perf.scope_begin("news.killed") end
 		for k, v in pairs(table_killed_by_actor) do	
 			this.on_hero_seen(v.community, v.level, v.position, v.count, v.o_type)
 		end
 		_g.clear_table(table_killed_by_actor)
+		if __perf then __perf.scope_end("news.killed") end
 	end
 
 	if (timer_last_showed + timer_show_freq < get_game_minutes()) then
 		-- Пора показывать, если есть что.
+		if __perf then __perf.scope_begin("news.on_news") end
 		news_main.on_news()
+		if __perf then __perf.scope_end("news.on_news") end
 	end
 
 	spammers = {}
@@ -1774,65 +1796,56 @@ end
 
 -- Видели, как ГГ что-то делал
 function on_hero_seen(community, level, position, count, o_type)
-	if (community and level and position and count and o_type and o_type > 0) then		
-		local name, sname = news_main.get_strings()
-		local s_author = name.." "..sname
-		local m_str = ""
-		local aid = nil
-		local author = get_nearest_stalker(level, position, dist_seen, 0)
-		if (author) then
-			s_author = get_npc_name(author)
-			aid = author.id
-		else
-			--if (_debug == true) then log1("on_hero_seen - skip") end
-			return
+	if not (community and level and position and count and o_type and o_type > 0) then
+		return
+	end
+	local m_str = ""
+
+	if o_type == 2 then
+		local coeff = 0.0
+		local mon = community
+		if mon == "" then return end
+		if mon == "karlik" or mon == "flesh" or mon == "dog" or mon == "pseudodog" or mon == "rat" or mon == "boar" or mon == "zombie" then
+			coeff = 0.15
+		elseif mon == "bloodsucker" or mon == "controller" or mon == "burer" or mon == "giant" or mon == "fracture" or mon == "chimera" then
+			coeff = 0.45
+		end
+		if math.random() < (prob + coeff) then
+			local author = get_nearest_stalker(level, position, dist_seen, 0)
+			if not author then return end
+			if count == 1 then
+				m_str = format_template_actor_seen(level, position, get_monster_name_by_string(mon, 4))
+			else
+				m_str = format_template_actor_seen_group(level, position, get_monster_name_by_string(mon, 6), count)
+			end
+			do_news(m_str, get_npc_name(author), math.random(timer_corpse * 5, timer_corpse * 10), 15, "news", author.id)
 		end
 
-		-- o_type = 1 - НПС
-		-- o_type = 2 - монстры
-		if(o_type == 2) then
-			local coeff = 0.0
-			local mon = community
-			if (mon == "") then return end
-			if (mon == "karlik" or mon == "flesh" or mon == "dog" or mon == "pseudodog" or mon == "rat" or mon == "boar" or mon == "zombie") then
-				coeff = 0.15
-			elseif (mon == "bloodsucker" or mon == "controller" or mon == "burer" or mon == "giant" or mon == "fracture" or mon == "chimera") then
-				coeff = 0.45				
-			end
-			local rndd = math.random()
-			if (rndd < (prob + coeff)) then
-				if (count == 1) then
-					m_str = format_template_actor_seen(level, position, get_monster_name_by_string(mon, 4))
+	elseif o_type == 1 then
+		if math.random() < prob then
+			local zz = community
+			local m_who = ""
+			if zz and news_data.community_name[zz] then
+				if zz == "actor" or zz == "trader" or zz == "ecolog" or zz == "sliznyaki" or zz == "neutral" then
+					return
+				end
+				if count == 1 then
+					m_who = tr(news_data.community_name[zz][3])
 				else
-					m_str = format_template_actor_seen_group(level, position, get_monster_name_by_string(mon, 6), count)
+					m_who = tr(news_data.community_name[zz][4])
 				end
-				do_news(m_str, s_author, math.random(timer_corpse*5, timer_corpse*10), 15, "news", aid)
 			end
-		elseif(o_type == 1) then
-			local rndds = math.random()
-			if (rndds < prob) then
-				local zz = community
-				local m_who = ""
-				if (zz and news_data.community_name[zz]) then
-					if (zz == "actor" or zz== "trader" or zz=="ecolog" or zz=="sliznyaki" or zz=="neutral") then -- это сталкер
-						return
-					end
-					if (count == 1) then
-					m_who = game.translate_string(news_data.community_name[zz][3])
-					else
-						m_who = game.translate_string(news_data.community_name[zz][4])					
-					end
-				end
-				if (m_who == "") then return end
-				if (count == 1) then
-					m_str = format_template_actor_seen(level, position, m_who)
-				else
-					m_str = format_template_actor_seen_group(level, position, m_who, count)
-				end
-				do_news(m_str, s_author, math.random(timer_corpse*5, timer_corpse*10), 15, "news", aid)
+			if m_who == "" then return end
+			local author = get_nearest_stalker(level, position, dist_seen, 0)
+			if not author then return end
+			if count == 1 then
+				m_str = format_template_actor_seen(level, position, m_who)
+			else
+				m_str = format_template_actor_seen_group(level, position, m_who, count)
 			end
+			do_news(m_str, get_npc_name(author), math.random(timer_corpse * 5, timer_corpse * 10), 15, "news", author.id)
 		end
-	end	
+	end
 end
 
 function on_wound(obj)
@@ -1895,6 +1908,7 @@ end
 
 
 function on_news()
+	local __perf = rawget(_G, "olr_perf")
 	if news_stack then
 		local keep = {}
 		for k, v in pairs(news_stack) do
@@ -1948,16 +1962,22 @@ function on_news()
 	local gtime = get_game_minutes()
 
 	if (gtime - timer_alife_showed > timer_alife_freq) then
+		if __perf then __perf.scope_begin("news.offline") end
 		amk_offline_alife.offline_alife()
+		if __perf then __perf.scope_end("news.offline") end
 		timer_alife_showed = get_game_minutes()
 	end
 
 	if (gtime - timer_daytime_showed > timer_daytime_freq) then
+		if __perf then __perf.scope_begin("news.daytime") end
 		on_daytime()
+		if __perf then __perf.scope_end("news.daytime") end
 	end
 
 	if (gtime - timer_blow_showed > timer_blow_freq) then
+		if __perf then __perf.scope_begin("news.blow") end
 		do_blow_news()
+		if __perf then __perf.scope_end("news.blow") end
 	end
 end
 

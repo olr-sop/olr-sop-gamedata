@@ -188,6 +188,7 @@ function CSurgeManager:initialize()
 	self.fade_sound_played = false
 	self.quake_kick_t0 = nil
 	self.quake_kick_amp = 0
+	self.hit_cam_lerp_until = nil
 
 	self.condlist = {}
 	self.survive = {}
@@ -464,6 +465,7 @@ function CSurgeManager:clear_effects()
 	level.remove_pp_effector(surge_release_pp_eff)
 	level.remove_pp_effector(sleep_fade_pp_eff)
 	self:remove_gain_pp_effectors()
+	self.hit_cam_lerp_until = nil
 end
 
 function CSurgeManager:start_surge_loop()
@@ -555,6 +557,20 @@ function CSurgeManager:update()
 	end
 
 	local fade = self:surge_fade_progress()
+
+	-- add_cam_effector_lerp puts the effector into the deferred list; a factor
+	-- set in the same frame is lost (GetCamEffector sees active effectors only).
+	-- Reapply it while the animator lives so the 10% cover hit is visible.
+	if self.hit_cam_lerp_until then
+		local now = time_global()
+		for id, until_t in pairs(self.hit_cam_lerp_until) do
+			if now <= until_t then
+				level.set_cam_effector_factor(id, SURGE_HIT_COVER_FACTOR)
+			else
+				self.hit_cam_lerp_until[id] = nil
+			end
+		end
+	end
 
 	-- Громкость гула: разгон к t4, затухание от t4, затем тихий фон до конца выброса
 	if (self.blowout_sound) then
@@ -794,8 +810,12 @@ function CSurgeManager:update()
 				level.remove_cam_effector(SURGE_HIT_CAM_IDS[hit_i])
 				if (self:actor_cover()) then
 					-- В укрытии анимация играет на 10% силы (lerp-эффектор умеет фактор)
-					level.add_cam_effector_lerp(cam_path, SURGE_HIT_CAM_IDS[hit_i], false)
-					level.set_cam_effector_factor(SURGE_HIT_CAM_IDS[hit_i], SURGE_HIT_COVER_FACTOR)
+					local len = level.add_cam_effector_lerp(cam_path, SURGE_HIT_CAM_IDS[hit_i], false)
+					local until_t = time_global() + (tonumber(len) or 1) * 1000
+					if not self.hit_cam_lerp_until then
+						self.hit_cam_lerp_until = {}
+					end
+					self.hit_cam_lerp_until[SURGE_HIT_CAM_IDS[hit_i]] = until_t
 				else
 					level.add_cam_effector(cam_path, SURGE_HIT_CAM_IDS[hit_i], false, "")
 				end

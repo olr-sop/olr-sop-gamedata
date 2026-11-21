@@ -80,7 +80,7 @@ function r_2nums( spawn_ini, section, line, def1, def2 )
 	if spawn_ini:line_exist( section, line ) then
 		-- если default-ов больше, чем значений в ini, то забить недостающие последним значением из ini
 		local t = parse_names( spawn_ini:r_string( section, line ) )
-		local n = table.getn( t )
+		local n = #( t )
 
 		if n == 0 then
 			return def1, def2
@@ -106,7 +106,7 @@ function r_spawns( spawn_ini, section, line, sectSpawnProps)
 	if spawn_ini:line_exist( section, line ) then
 		-- если default-ов больше, чем значений в ini, то забить недостающие последним значением из ini
 		local t = parse_names( spawn_ini:r_string( section, line ) )
-		local n = table.getn( t )
+		local n = #( t )
 		
 		local ret_table = {}
 		local k = 1
@@ -178,7 +178,7 @@ end
 function se_respawn:STATE_Write( packet )
 	cse_alife_smart_zone.STATE_Write( self, packet )
 
-	local table_size = table.getn(self.spawned_obj)
+	local table_size = #(self.spawned_obj)
 --	printf("SPAWNER SAVE table_size[%d]", table_size)
 --	print_table(self.spawned_obj)
 	
@@ -458,7 +458,7 @@ function se_respawn:spawn()
 	
 	-- делаем несколько попыток заспаунить объект.
 	for i=1,self.max_spawn do		
-		if self.max_count ~= -1 and table.getn(self.spawned_obj) >= self.max_count then
+		if self.max_count ~= -1 and #(self.spawned_obj) >= self.max_count then
 --			printf("SPAWNING [%s], CANT SPAWN. MAX COUNT REACHED!!!", tostring(self:name()))
 			return
 		end		
@@ -549,7 +549,7 @@ function spawn(name, force)
 	end
 
 	for i=1,spawner.max_spawn do
-		if spawner.max_count ~= -1 and table.getn(spawner.spawned_obj) >= spawner.max_count then
+		if spawner.max_count ~= -1 and #(spawner.spawned_obj) >= spawner.max_count then
 --			printf("SPAWNING [%s], CANT SPAWN. MAX COUNT REACHED!!!", tostring(spawner:name()))
 			return
 		end		
@@ -573,7 +573,7 @@ function stats()
 		local s = xr_logic.pick_section_from_condlist(db.actor_proxy, v, v.conditions)
 		local pops = "DISABLE"
 		if s ~= "nil" and s ~= "0" then
-			pops = table.getn(v.spawned_obj)
+			pops = #(v.spawned_obj)
 		end
 		local str_pops
 		if v.max_count == pops then

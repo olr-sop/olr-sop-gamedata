@@ -14,7 +14,7 @@ function CArtBinder:__init(obj)
 	super(obj)
 	self.isec = obj:section()
 	self.next_physics = 0
-	self.next_slow = 0
+	self.next_slow_gt = 0
 end
 
 function CArtBinder:reload(section)
@@ -152,13 +152,11 @@ end
 
 function CArtBinder:update(delta)
 	object_binder.update(self, delta)
-
-	local now = time_global()
 	local isec = self.isec
 
 	-- Physics impulse does not need every frame; 10 Hz is enough.
-	if now >= (self.next_physics or 0) then
-		self.next_physics = now + 100
+	if time_global() > (self.next_physics or 0) then
+		self.next_physics = time_global() + 100
 		if isec == "af_electrosphere" or isec == "af_needle_heavy" or isec == "af_transpsphere" then
 			if not self.object:parent() then
 				local shelbone = self.object:get_physics_shell():get_element_by_bone_id(0)
@@ -167,62 +165,59 @@ function CArtBinder:update(delta)
 		end
 	end
 
-	-- Everything else is a one-second check.
-	if now < (self.next_slow or 0) then
-		return
-	end
-	self.next_slow = now + 1000
+	-- Everything else is a one-game-second check. Game time is stable
+	-- under FPS drops/stutters, unlike wall-clock frame deltas.
+	local gt = game.time_sec()
+	if gt > (self.next_slow_gt or 0) then
+		self.next_slow_gt = gt + 1
 
-	if not db.actor then
-		return
-	end
-
-	if self.object:position():distance_to_sqr(db.actor:position()) > 49 then
-		return
-	end
-
-	-- Magnet decay.
-	if isec == "af_magnet" or isec == "af_gravi_weak" or isec == "af_gravi_med" or isec == "af_gravi_heavy" or isec == "af_gravi_black" then
-		if self.object:condition() <= 0.01 then
-			olr.del(self.object)
-		end
-	end
-
-	-- Mercury ball belt fix, once after load.
-	if loaded == false then
-		if device().precache_frame > 1 then
-			for i = 0, db.actor:belt_count() - 1 do
-				local item = db.actor:item_on_belt(i)
-				if item and item:section() == "af_mercury_ball" then
-					db.actor:drop_item(item)
-					db.actor:transfer_item(item, db.actor)
-					local wait_time = time_global() + 300
-					level.add_call(
-						function()
-							return time_global() > wait_time
-						end,
-						function()
-							db.actor:move_to_belt(item)
-						end
-					)
-					db.actor:invalidate_inventory()
-					loaded = true
+		if db.actor then
+			if self.object:position():distance_to_sqr(db.actor:position()) <= 49 then
+				-- Magnet decay.
+				if isec == "af_magnet" or isec == "af_gravi_weak" or isec == "af_gravi_med" or isec == "af_gravi_heavy" or isec == "af_gravi_black" then
+					if self.object:condition() <= 0.01 then
+						olr.del(self.object)
+					end
 				end
-			end
-		end
-	end
 
-	-- Container damage and cough, now FPS-independent: -0.06/s and
-	-- 25%/s match the old per-frame -0.001 and 1/256 at 60 FPS.
-	if isec == "af_galantine" or isec == "af_cotton" then
-		local parent = self.object:parent()
-		if parent and get_clsid(parent) == clsid.actor then
-			db.actor.health = -0.06
-			if math.random() < 0.25 then
-				local snd_obj = xr_sound.get_safe_sound_object([[actor\cough_3]])
-				if not snd_obj:playing() then
-					snd_obj:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0)
-					olr.hud_tip(game.translate_string("st_bind_artifacts_container_warning_1"), game.translate_string("st_bind_artifacts_container_warning_2"), 2, true)
+				-- Mercury ball belt fix, once after load.
+				if loaded == false then
+					if device().precache_frame > 1 then
+						for i = 0, db.actor:belt_count() - 1 do
+							local item = db.actor:item_on_belt(i)
+							if item and item:section() == "af_mercury_ball" then
+								db.actor:drop_item(item)
+								db.actor:transfer_item(item, db.actor)
+								local wait_time = time_global() + 300
+								level.add_call(
+									function()
+										return time_global() > wait_time
+									end,
+									function()
+										db.actor:move_to_belt(item)
+									end
+								)
+								db.actor:invalidate_inventory()
+								loaded = true
+							end
+						end
+					end
+				end
+
+				-- Container damage and cough, FPS-independent: -0.06/s and
+				-- 25%/s match the old per-frame -0.001 and 1/256 at 60 FPS.
+				if isec == "af_galantine" or isec == "af_cotton" then
+					local parent = self.object:parent()
+					if parent and get_clsid(parent) == clsid.actor then
+						db.actor.health = -0.06
+						if math.random() < 0.25 then
+							local snd_obj = xr_sound.get_safe_sound_object([[actor\cough_3]])
+							if not snd_obj:playing() then
+								snd_obj:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0)
+								olr.hud_tip(game.translate_string("st_bind_artifacts_container_warning_1"), game.translate_string("st_bind_artifacts_container_warning_2"), 2, true)
+							end
+						end
+					end
 				end
 			end
 		end

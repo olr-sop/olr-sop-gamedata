@@ -181,7 +181,19 @@ function get_weighted_delay(min_v, max_v, bias)
 end
 
 
+function cleanup_seeing_news()
+	if not xvars.npc_seeing_news then return end
+	local seen = xvars.npc_seeing_news(true)
+	if not seen then return end
+	for npc_name, npc_text in pairs(seen) do
+		if type(npc_text) == "string" and string.find(npc_text, "%$") then
+			xvars.npc_seeing_news[npc_name] = nil
+		end
+	end
+end
+
 function init()
+	cleanup_seeing_news()
 	if (bInit == false) then
 		news_data.Init()
 		time_factor = ini_sys:r_float("alife","time_factor")	    
@@ -1092,7 +1104,7 @@ local function apply_template(m_string, values)
 	local s = m_string
 	local cache = {}
 	local done = {}
-	for key in string.gmatch(m_string, "%$(%w+)") do
+	for key in string.gmatch(m_string, "%$([%w_]+)") do
 		local v
 		if done[key] then
 			v = cache[key]

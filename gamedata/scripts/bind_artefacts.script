@@ -13,8 +13,8 @@ class "CArtBinder"(object_binder)
 function CArtBinder:__init(obj)
 	super(obj)
 	self.isec = obj:section()
-	self.next_physics = 0
-	self.next_slow_gt = 0
+	self.phys_accum = 0
+	self.slow_accum = 0
 end
 
 function CArtBinder:reload(section)
@@ -153,10 +153,13 @@ end
 function CArtBinder:update(delta)
 	object_binder.update(self, delta)
 	local isec = self.isec
+	delta = delta or 0
 
 	-- Physics impulse does not need every frame; 10 Hz is enough.
-	if time_global() > (self.next_physics or 0) then
-		self.next_physics = time_global() + 100
+	-- object_binder:update(delta) receives milliseconds.
+	self.phys_accum = (self.phys_accum or 0) + delta
+	if self.phys_accum >= 100 then
+		self.phys_accum = 0
 		if isec == "af_electrosphere" or isec == "af_needle_heavy" or isec == "af_transpsphere" then
 			if not self.object:parent() then
 				local shelbone = self.object:get_physics_shell():get_element_by_bone_id(0)
@@ -165,11 +168,11 @@ function CArtBinder:update(delta)
 		end
 	end
 
-	-- Everything else is a one-game-second check. Game time is stable
-	-- under FPS drops/stutters, unlike wall-clock frame deltas.
-	local gt = game.time_sec()
-	if gt > (self.next_slow_gt or 0) then
-		self.next_slow_gt = gt + 1
+	-- Everything else is a one-second real-time check. Accumulate the
+	-- frame delta (ms) so a stutter cannot pass several gates in one go.
+	self.slow_accum = (self.slow_accum or 0) + delta
+	if self.slow_accum >= 1000 then
+		self.slow_accum = 0
 
 		if db.actor then
 			if self.object:position():distance_to_sqr(db.actor:position()) <= 49 then

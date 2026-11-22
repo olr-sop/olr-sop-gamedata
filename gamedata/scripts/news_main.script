@@ -1391,6 +1391,27 @@ function format_template_actor_seen_group(level_, position, class, count)
 	})
 end
 
+local point_cache = {}
+local point_prefix = {}
+
+local function get_points(level)
+	local cache = point_cache[level]
+	if cache then return cache end
+	cache = {}
+	local src = news_data.base_points[level]
+	if src then
+		for _, value in pairs(src) do
+			cache[#cache + 1] = {
+				pos   = vector():set(value["p"][1], value["p"][2], value["p"][3]),
+				text  = tr(value["text"]),
+				text0 = tr(value["text0"]),
+			}
+		end
+	end
+	point_cache[level] = cache
+	return cache
+end
+
 function get_point_description(level, point)
 	if (level == "l10u_bunker" or level == "l14_stancia" or level == "l14u_sarcofag" or level == "l15_generators") then
 		if (isRadarDeactivated() == false) then return "" end

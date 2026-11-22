@@ -18,6 +18,10 @@ local iCounter = 0
 local iTime = -1
 -- Как часто делать апдейты, игровые минуты
 local iFreq = 60 * 3
+local SPAWN_SCAN_PER_FRAME = 128
+local npc_tables_ready = false
+local trade_flag = false
+local trade_counter = 0
 local initialized = false
 local announced_trade = {}
 
@@ -140,36 +144,46 @@ function init()
 end
 
 function update()
-	--if device():frame_elapsed() > 20 then
-	--news_manager.send_tip(db.actor, "offline alife low FPS - "..device():frame_elapsed().."", nil, "default", 30000)
-	--return
-	--end
-
 	if (bFlag == false and iTime ~= -1) then
 		if (get_game_minutes() - iTime > iFreq) then
 			bFlag = true
 			off_npcs = {}
 			items = {}
+			npc_tables_ready = false
 			iCounter = 1
-		--log1("Updating offline-ALife started")
 		end
 	end
+
 	if (bFlag == true) then
-		if (iCounter >= 65535) then
-			--log1("Updating offline-ALife finished")
+		local last = iCounter + SPAWN_SCAN_PER_FRAME - 1
+		if last > 65534 then last = 65534 end
+		for a = iCounter, last do
+			this.add_fresh_meat(alife():object(a))
+		end
+		iCounter = last + 1
+		if iCounter > 65534 then
 			bFlag = false
 			iTime = get_game_minutes()
 			iCounter = 1
-		else
-			--log1("Updating offline-ALife add_fresh_meat "..iCounter.." ")
-			local obj
-			obj = alife():object(iCounter)
-			this.add_fresh_meat(obj)
-			iCounter = iCounter + 1
+			npc_tables_ready = true
+		end
+	end
+
+	-- OLR: trade table is a separate pass (AMK 1.4.1 had update_trade),
+	-- and it must not run before add_fresh_meat has filled items[].
+	if (trade_flag == true and npc_tables_ready == true and bFlag == false) then
+		local last = trade_counter + SPAWN_SCAN_PER_FRAME - 1
+		if last > 65534 then last = 65534 end
+		for a = trade_counter, last do
+			this.process_trade(alife():object(a))
+		end
+		trade_counter = last + 1
+		if trade_counter > 65534 then
+			trade_flag = false
+			trade_counter = 1
 		end
 	end
 end
-
 function add_fresh_meat(obj)
 	local sim = alife()
 	-- OLR: slow death of offline wounded stalkers (not protected, not online)
@@ -420,17 +434,21 @@ function update_npc_tables()
 		return
 	end
 	off_npcs = {}
-	local obj
-	for a = 1, 65534 do
-		obj = alife():object(a)
-		if obj then
-			this.add_fresh_meat(obj)
-			this.process_trade(obj)
-		end
-	end
-	bFlag = false
-	iTime = get_game_minutes()
+	items = {}
+	npc_tables_ready = false
+	bFlag = true
 	iCounter = 1
+	iTime = get_game_minutes()
+end
+
+-- OLR: separate trade refresh (AMK 1.4.1 update_trade).
+-- Starts only after the batched add_fresh_meat pass has filled items[].
+function update_trade()
+	if not alife() then
+		return
+	end
+	trade_flag = true
+	trade_counter = 1
 end
 
 --генерируем оффлайн события
@@ -449,6 +467,7 @@ end
 
 local offline_pass = nil
 local OFFLINE_BATCH = 10
+local OFFLINE_BUDGET_US = 2000
 
 local function stop_offline_pass()
 	offline_pass = nil
@@ -500,8 +519,13 @@ local function process_offline_batch(limit)
 	pass_objs = {}
 	local stop = false
 
+	local pt = profile_timer()
+	pt:start()
 	for i = 1, limit do
 		if pass.index > pass.take then break end
+		-- OLR: budget per batch; check before a victim, so one slow
+		-- collect_info can overshoot only by its own cost.
+		if pt:time() >= OFFLINE_BUDGET_US then break end
 		local rec = pass.stl[pass.pool[pass.index]]
 		pass.index = pass.index + 1
 		if rec then
@@ -535,6 +559,7 @@ end
 
 function offline_alife(lvl)
 	if offline_pass then return end
+	if not npc_tables_ready then return end
 
 	local oflmaps
 	if not has_alife_info("bun_antenna_off") then
@@ -1002,7 +1027,7 @@ function on_enemies_found(victim, vdata)
 		if (obj and obj:name() == v_obj.name) then
 			wpn = get_npc_weapon(obj)
 			if (wpn == nil) then
-				list_npc_items(obj)
+				-- OLR: list_npc_items() removed; it scanned 1..65534 and did nothing.
 			end
 			rank = obj:rank()
 			health = obj:health()
@@ -2139,39 +2164,6 @@ function set_npc_health(obj, health)
 	end
 end
 
-function list_npc_items(obj)
-	if (obj) then
-		--log1("list_npc_items - "..obj:name()..":")
-		local it
-		local find = 0
-		for a = 1, 65534 do
-			it = alife():object(a)
-			if (it and it.parent_id == obj.id) then
-				--log1("list_npc_items - "..it:name().." "..it:section_name())
-				if (_g.isWeapon(it)) then
-					find = it.id
-				end
-			end
-		end
-	end
-end
-
---[[
-	Уникальные предметы НЕ ПРОДАЕМ. Максимум - в новости.	
-	Отсортировали оружие по firepower (можем еще ef_weapon_type добавить.)
-	Оставили себе то, для которого есть патроны. (а) - wpn..ammo_class + item_dependence
-	Оставили одно, которое лучше (а), но патронов нет (б) (%)
-	Одно, которое лучше (а), но хуже (б) - в новости на продажу
-	Остальное на продажу
-	Патроны оставили только те, что подходят к (а), остальные на продажу
-	Для вояк - только родной калаш надо бы... Не продавать вобще?
-	Оставляем не более 2 аптечек и бинтов, антирада
-	Оставляем 1-2 гранаты (%)
-	Оставляем не более 1 шт: фонарик, рация, ПДА, бинокль, нож, детекторы
-	Еда, водка - не более 1-2 шт (%)	
-	Броники наверное продаем...
-	Части монстров? Тоже продаем наверное, максимум 1-2 оставим.
-]]
 function process_trade(npc)
 	local pairs_ = pairs
 	local item_list = {}

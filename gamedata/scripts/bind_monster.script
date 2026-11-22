@@ -709,6 +709,13 @@ function generic_object_binder:net_spawn(sobject)
 		self.object:disable_trade()
     end
 
+	-- OLR: fake-death is decided per zombie on first online spawn,
+	-- not by a global 1..65534 scan on level change.
+	if (self_object_cls == clsid.zombie or self_object_cls == clsid.zombie_s)
+	   and olr and olr.apply_zombie_fake_death then
+		olr.apply_zombie_fake_death(self.object)
+	end
+
     --db.add_obj(self.object)
 
     xr_gulag.setup_gulag_and_logic_on_spawn(self.object, self.st, sobject, modules.stype_mobile, self.loaded)

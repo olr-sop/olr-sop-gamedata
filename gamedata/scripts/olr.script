@@ -185,7 +185,8 @@ function change_level()
 	end
 	olr_anoms_spawn.on_spawn()
 	olr_monsters_sim.sim_location_traveling()
-	zombie_fake_death() -- Укладываем зомбу в фейк смерть чтоб вставали при приближении к актору
+	-- zombie_fake_death() moved to per-zombie net_spawn hook
+	-- Укладываем зомбу в фейк смерть чтоб вставали при приближении к актору
 	--olr_ai_follower_agree.naparnik_teleport()
 	xvars.bar_base_shot = 0 
 	xvars.dolg_base_shot = 0
@@ -204,50 +205,38 @@ end
 -- На данный момент крайне не оптимально
 -- Но и по db.storage не запилить, либо надо сделать это позже, например на первом апдейте актора
 -- Нужно думать
-function zombie_fake_death()
+local zombie_fake_death_exclude = {
+	["korpus"] = true,
+	["korpus_strong"] = true,
+	["korpus_gas"] = true,
+	["zombie_plague"] = true,
+}
 
-	local exclude_sections = {
-		["korpus"] = true,
-		["korpus_strong"] = true,
-		["korpus_gas"] = true,
-		["zombie_plague"] = true,
-	}
+-- OLR: apply fake-death only to the zombie that just came online.
+-- Called from bind_monster.net_spawn with self.object (game object).
+-- The old global 1..65534 scan on every level change was removed.
+function apply_zombie_fake_death(zombie)
+	if zombie_fake_death_exclude[zombie:section()] then return end
+	if not zombie:alive() then return end
 
-	for i = 1, 65534 do -- пока что придётся обходить все объекты
-		local zombie = alife():object(i) -- и получать его вот так
-		if zombie and (zombie:clsid() == clsid.zombie or zombie:clsid() == clsid.zombie_s) and not exclude_sections[zombie:section_name()] and zombie:alive() and zombie.alive then -- проверяем что зомбу
-			local pk = get_netpk(zombie, 1) -- получаем нет-пакет
-			if pk:isOk() then
-				local data = pk:get()
-				local cd = data.custom_data:getTable() -- получаем кастом дату
+	local pk = get_netpk(zombie, 1)
+	if not pk or not pk:isOk() then return end
+	local data = pk:get()
+	local cd = data.custom_data:getTable()
+	if not cd then return end
 
-				--log1("### [INFO] zombie_fake_death получили нет-пакет")
-				--log1("### [INFO] zombie_fake_death данные из кастом даты:")
-				--log1(table_to_string(cd))
-				
-				-- проверка на logic и cfg внутри
-				local has_cfg = cd.logic and cd.logic.cfg ~= nil
-				-- проверка на spawner и cond внутри
-				local has_spawner = cd.spawner and cd.spawner.cond ~= nil
-				
-				-- условие выполнится только при условии что у нас нет ни logic ни spawner в кастом дате
-				if not (has_cfg or has_spawner) and math.random() > 0.5 then -- Тут будет как и у декса с шансом 0.5
-					if not cd.logic then cd.logic = {} end
-					cd.logic.active = "mob_fake_death"
+	-- A real logic/spawner config wins; do not overwrite it.
+	if cd.logic and cd.logic.cfg ~= nil then return end
+	if cd.spawner and cd.spawner.cond ~= nil then return end
+	if cd.logic and cd.logic.active then return end
 
-					if not cd.mob_fake_death then cd.mob_fake_death = {} end
-					cd.mob_fake_death.on_actor_dist_le = "10 | nil"
-				end					
-				
-				data.custom_data:set(cd) -- заполняем таблицу с кастом датой
-				pk:set(data) -- записываем её обратно в зомбу		
-
-				--local cd_after = data.custom_data:getTable()
-				--log1("### [INFO] zombie_fake_death проверяем что там по итогу")
-				--log1("### [INFO] full custom_data table:")
-				--log1(table_to_string(cd_after))
-			end
-		end
+	if math.random() > 0.5 then
+		if not cd.logic then cd.logic = {} end
+		cd.logic.active = "mob_fake_death"
+		if not cd.mob_fake_death then cd.mob_fake_death = {} end
+		cd.mob_fake_death.on_actor_dist_le = "10 | nil"
+		data.custom_data:set(cd)
+		pk:set(data)
 	end
 end
 

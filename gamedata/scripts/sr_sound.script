@@ -107,6 +107,10 @@ function action_sound:reset_scheme()
 
 end
 
+function get_sound_paths()
+	return sound_types
+end
+
 function action_sound:update( delta )
 	--printf("_br: sr_idle: action_sound:update()")
 
@@ -154,9 +158,15 @@ function action_sound:update( delta )
 		return
 	end
 
-	if self.object:inside( actor:position() ) then
+	tracy.ZoneBeginN("sr_sound.inside")
+	local actor_inside = self.object:inside( actor:position() )
+	tracy.ZoneEnd()
+	if actor_inside then
 		if not self.is_actor_inside then
+			tracy.ZoneBeginN("sr_sound.enter")
+			tracy.ZoneText(self.object:name())
 			self:on_enter( actor )
+			tracy.ZoneEnd()
 			self.is_actor_inside = true
 		end
         if self.snd_obj ~= nil and self.snd_obj:playing () == false then
@@ -169,7 +179,12 @@ function action_sound:update( delta )
 		end
 	end
 
-	xr_logic.try_switch_to_another_section( self.object, self.st, actor )
+	tracy.ZoneBeginN("sr_sound.switch")
+	local switched = xr_logic.try_switch_to_another_section( self.object, self.st, actor )
+	if switched then
+		tracy.ZoneText(self.object:name())
+	end
+	tracy.ZoneEnd()
 end
 
 
@@ -202,12 +217,18 @@ function action_sound:on_enter( obj )
 			local snd_name = self.st.sound_names[mrandom(1, #self.st.sound_names)]
 			printf( "sr_sound: restrictor=%s pos_type=%d snd=%s", self.object:name(), self.st.pos_type, snd_name )
 
+			tracy.ZoneBeginN("sr_sound.get")
+			tracy.ZoneText(self.object:name() .. " " .. tostring(snd_name))
 			self.snd_obj	= xr_sound.get_safe_sound_object(snd_name)
+			tracy.ZoneEnd()
+			tracy.ZoneBeginN("sr_sound.play")
+			tracy.ZoneText(tostring(snd_name))
 	        if self.st.play_at_actor == false then
 			   self.snd_obj:play_at_pos( obj, pos, self.st.delay )
 			else
 			   self.snd_obj:play_at_pos( obj, vector ():set (0, 0, 0), self.st.delay, sound_object.s2d )
-			end   
+			end
+			tracy.ZoneEnd()
 			printf ("SOUND PLAY %s", snd_name)
 			self.st.signals["sound_end"] = false
 		end

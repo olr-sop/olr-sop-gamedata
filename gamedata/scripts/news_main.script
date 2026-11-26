@@ -1541,31 +1541,30 @@ function get_object_levelname(obj)
 end
 
 function check_news()
-	local __perf = rawget(_G, "olr_perf")
 	-- выдать те новости, что успели собраться и сгрупироватся.
 	if table_spawned then
-		if __perf then __perf.scope_begin("news.spawned") end
+		tracy.ZoneBeginN("news.spawned")
 		for k, v in pairs(table_spawned) do	
 			on_spawn_group(v.community, v.level, v.position, v.count, v.o_type)
 		end
 		_g.clear_table(table_spawned)
-		if __perf then __perf.scope_end("news.spawned") end
+		tracy.ZoneEnd()
 	end
 
 	if table_killed_by_actor then
-		if __perf then __perf.scope_begin("news.killed") end
+		tracy.ZoneBeginN("news.killed")
 		for k, v in pairs(table_killed_by_actor) do	
 			this.on_hero_seen(v.community, v.level, v.position, v.count, v.o_type)
 		end
 		_g.clear_table(table_killed_by_actor)
-		if __perf then __perf.scope_end("news.killed") end
+		tracy.ZoneEnd()
 	end
 
 	if (timer_last_showed + timer_show_freq < get_game_minutes()) then
 		-- Пора показывать, если есть что.
-		if __perf then __perf.scope_begin("news.on_news") end
+		tracy.ZoneBeginN("news.on_news")
 		news_main.on_news()
-		if __perf then __perf.scope_end("news.on_news") end
+		tracy.ZoneEnd()
 	end
 
 	spammers = {}
@@ -1902,7 +1901,6 @@ end
 
 
 function on_news()
-	local __perf = rawget(_G, "olr_perf")
 	if news_stack then
 		local keep = {}
 		for k, v in pairs(news_stack) do
@@ -1956,22 +1954,22 @@ function on_news()
 	local gtime = get_game_minutes()
 
 	if (gtime - timer_alife_showed > timer_alife_freq) then
-		if __perf then __perf.scope_begin("news.offline") end
+		tracy.ZoneBeginN("news.offline")
 		amk_offline_alife.offline_alife()
-		if __perf then __perf.scope_end("news.offline") end
+		tracy.ZoneEnd()
 		timer_alife_showed = get_game_minutes()
 	end
 
 	if (gtime - timer_daytime_showed > timer_daytime_freq) then
-		if __perf then __perf.scope_begin("news.daytime") end
+		tracy.ZoneBeginN("news.daytime")
 		on_daytime()
-		if __perf then __perf.scope_end("news.daytime") end
+		tracy.ZoneEnd()
 	end
 
 	if (gtime - timer_blow_showed > timer_blow_freq) then
-		if __perf then __perf.scope_begin("news.blow") end
+		tracy.ZoneBeginN("news.blow")
 		do_blow_news()
-		if __perf then __perf.scope_end("news.blow") end
+		tracy.ZoneEnd()
 	end
 end
 

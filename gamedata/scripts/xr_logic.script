@@ -539,12 +539,26 @@ function issue_event(npc, st, event_fn, ...)
 		return
 	end
 
+	local __scope = "issue." .. tostring(event_fn)
+	local __st = db.storage[npc:id()]
+	if __st then
+		__scope = __scope .. "." .. tostring(__st.active_scheme or "none")
+	end
+
 	local activation_count = 0
 	local action_ptr, is_active = 0, 0
 
 	for action_ptr, is_active in pairs(st.actions) do
 		if is_active and action_ptr[event_fn] then
+			tracy.ZoneBeginN(__scope)
+			tracy.ZoneText(npc:name())
+			local __tracy_t0 = time_global_async()
 			action_ptr[event_fn](action_ptr, ...)
+			local __tracy_dt = time_global_async() - __tracy_t0
+			if __tracy_dt >= 2 then
+				tracy.Message(string.format("%s %s: %d ms", __scope, npc:name(), __tracy_dt))
+			end
+			tracy.ZoneEnd()
 			activation_count = activation_count + 1
 		end
 	end

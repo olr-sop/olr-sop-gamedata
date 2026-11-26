@@ -349,6 +349,7 @@ animation_reset_denied = {
 class "state_manager"
 function state_manager:__init(npc)
 	state_mgr_goap.goap_graph(self, npc)
+	self.__tracy_name = npc and npc:name() or "state_mgr"
 		
 	self.target_state = "idle"
 	self.current_direction = nil
@@ -472,18 +473,31 @@ function state_manager:get_state()
 end
 function state_manager:update()
 	--printf("Update called")
+	tracy.ZoneBeginN("state_mgr.animstate")
 	self.animstate:update()	
+	tracy.ZoneEnd()
+	tracy.ZoneBeginN("state_mgr.animation")
+	tracy.ZoneText(self.__tracy_name or "state_mgr")
 	self.animation:update()	
+	tracy.ZoneEnd()
 	local last_pl_id = nil
+	tracy.ZoneBeginN("state_mgr.planner")
 	self.planner:update()
+	tracy.ZoneEnd()
+	tracy.ZoneBeginN("state_mgr.planner.read")
 	local pl_id = self.planner:current_action_id()
+	tracy.ZoneEnd()
 	while pl_id ~= last_pl_id and
 	   pl_id ~= self.operators["end"] and
 	   pl_id ~= self.operators["locked"]
 	do
 		last_pl_id = pl_id
+		tracy.ZoneBeginN("state_mgr.planner.loop")
 		self.planner:update()
+		tracy.ZoneEnd()
+		tracy.ZoneBeginN("state_mgr.planner.read")
 		pl_id = self.planner:current_action_id()
+		tracy.ZoneEnd()
 	end
 
 	--self.planner:show("")

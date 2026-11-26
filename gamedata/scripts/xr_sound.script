@@ -184,7 +184,10 @@ function play_sound(npc, themes, timeout)
 		if sound_theme.theme[v] ~= nil then
 			snd_table[t].theme = v
 			sound_theme.ensure_theme(npc, v)
+			tracy.ZoneBeginN("sound.get_sound")
+			tracy.ZoneText(npc:name() .. " " .. tostring(v))
 			get_sound(sound_theme.theme[v], snd_table[t], npc)
+			tracy.ZoneEnd()
 		else
 			log1(string.format("!!! ERROR: ILLEGAL PLAY SOUND!!! [%s] for [%s]", v, npc:name()))
 		end
@@ -222,7 +225,9 @@ function play_sound(npc, themes, timeout)
 			
 			--printf("*SND* play seq [%s] for [%s]", db.sound[npc_id].last_snd[snd.into_id]+1, npc:name())
 			process_tutor_on_sound(snd.theme)
+			tracy.ZoneBeginN("sound.npc_play")
 			npc:play_sound(snd.into_id, 1, 0, 1, 0, db.sound[npc_id].last_snd[snd.into_id]+1)
+			tracy.ZoneEnd()
 			db.sound[npc_id].last_snd[snd.into_id] = db.sound[npc_id].last_snd[snd.into_id] + 1
 			--printf("*SND* play seq [%s] for [%s]", db.sound[npc_id].last_snd[snd.into_id], npc:name())
 			return
@@ -251,7 +256,9 @@ function play_sound(npc, themes, timeout)
 			end							
 			--printf("*SND* play rnd [%s] for [%s]", s, npc:name())
 			process_tutor_on_sound(snd.theme)
+			tracy.ZoneBeginN("sound.npc_play")
 			npc:play_sound(snd.rnd_id, timeout+1, timeout, 1, 0, s)
+			tracy.ZoneEnd()
 			--db.sound[npc_id].last_snd[snd.rnd_id] = s
 			group_table.last_snd[snd.rnd_id] = s
 		end		
@@ -307,6 +314,7 @@ function set_actor_sound_factor(factor)
 end
 
 function update_actor()
+	sound_theme.prefetch_step()
 	local theme = sound_theme.actor_theme[actor_sound.theme]
 	if theme == nil then return end
 	

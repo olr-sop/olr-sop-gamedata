@@ -393,10 +393,9 @@ function motivator_binder:use_callback(obj, who)
 end
 
 function motivator_binder:update(delta)
-    local __perf = rawget(_G, "olr_perf")
-    if __perf then __perf.scope_begin("npc.base") end
+    tracy.ZoneBeginN("npc.base")
     object_binder.update(self, delta)
-    if __perf then __perf.scope_end("npc.base") end
+    tracy.ZoneEnd()
 
     if self.deferred_sound then
         self.deferred_sound = false
@@ -404,7 +403,11 @@ function motivator_binder:update(delta)
     end
 
     -- первый апдейт старт
-    if __perf and self.first_update == false then __perf.scope_begin("npc.first") end
+    local __first_zone = false
+    if self.first_update == false then
+        tracy.ZoneBeginN("npc.first")
+        __first_zone = true
+    end
     if self.first_update == false then
         if self.object:alive() == false then
             -- фикс физики умерших в оффлайне
@@ -436,7 +439,7 @@ function motivator_binder:update(delta)
 
         self.first_update = true
     end
-    if __perf and self.first_update == true then __perf.scope_end("npc.first") end
+    if __first_zone then tracy.ZoneEnd() end
     -- первый апдейт end
 
     if time_global() - self.last_update > 1500 then

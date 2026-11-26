@@ -158,7 +158,9 @@ local function send_tip_core(tip_text, tip_header, sender_icon, sound_name, time
 		elseif sound_name then
 			log1(string.format("В sound_name отправили некорректный звук которого нет в таблице '%s'", tostring(sound_name)))
 		end
+		tracy.ZoneBeginN("news.tip_sound")
 		sound_to_play:play(db.actor, timeout_sound, sound_object.s2d)
+		tracy.ZoneEnd()
 	end
 	
 	-- Задаём цвета сообщений и заголовка а так-же проверяем на наличие заголовка
@@ -171,12 +173,14 @@ local function send_tip_core(tip_text, tip_header, sender_icon, sound_name, time
 	end
 	
 	-- Отправляем сообщение
+	tracy.ZoneBeginN("news.tip_ui")
 	if as_talk and db.actor:is_talking() then
 		local text = tip_header.."\\n"..tip_text
 		db.actor:give_talk_message(text, "ui\\icons\\icons_notifications", Frect():set(x, y, 50, 50), "iconed_answer_item")
 	else
 		db.actor:give_game_news(tip_text, tip_header, "ui\\icons\\icons_notifications", Frect():set(x,y,50,50), timeout, showtime)
 	end
+	tracy.ZoneEnd()
 	
 	return true
 end

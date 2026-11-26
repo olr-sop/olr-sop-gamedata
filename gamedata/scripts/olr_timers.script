@@ -184,9 +184,13 @@ function execute_game_timer_action(idx, name, action)
 		log1("# Executing game timer [" .. tostring(name) .. "], idx=" .. idx)
 	end
 	if action and action ~= "" then
+		tracy.ZoneBeginN("timer.compile")
 		local func = loadstring(action)
+		tracy.ZoneEnd()
 		if func then
+			tracy.ZoneBeginN("timer.pcall")
 			local success, error_msg = pcall(func)
+			tracy.ZoneEnd()
 			if not success then
 				log1("! [ERROR][olr_timers] Game Timer [" .. tostring(name) .. "] idx=" .. idx .. " error: " .. tostring(error_msg))
 				log1("! [ERROR][olr_timers] Action was: " .. tostring(action))
@@ -204,9 +208,13 @@ function execute_real_timer_action(idx, name, action)
 		log1("# Executing real timer [" .. tostring(name) .. "], idx=" .. idx)
 	end
 	if action and action ~= "" then
+		tracy.ZoneBeginN("timer.compile")
 		local func = loadstring(action)
+		tracy.ZoneEnd()
 		if func then
+			tracy.ZoneBeginN("timer.pcall")
 			local success, error_msg = pcall(func)
+			tracy.ZoneEnd()
 			if not success then
 				log1("! [ERROR][olr_timers] Real Timer [" .. tostring(name) .. "] idx=" .. idx .. " error: " .. tostring(error_msg))
 				log1("! [ERROR][olr_timers] Action was: " .. tostring(action))

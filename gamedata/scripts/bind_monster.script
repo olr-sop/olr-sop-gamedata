@@ -164,10 +164,14 @@ function generic_object_binder:update(delta)
 
 		core.tc("monster_update", self, delta)
 
-		local tip = self.object:is_talk_enabled() and "character_use" or ""
-		if self.tip ~= tip then
-			self.tip = tip
-			self.object:set_tip_text(tip)
+		-- For traders the mob_trader scheme owns the use tip (can_talk/tip_text).
+		-- The generic cached tip would mask a direct scheme write and never refresh.
+		if cls ~= clsid.script_trader then
+			local tip = self.object:is_talk_enabled() and "character_use" or ""
+			if self.tip ~= tip then
+				self.tip = tip
+				self.object:set_tip_text(tip)
+			end
 		end
 
 		--	not olr_protected.is_no_offline_alife_obj(self.object:name()) and

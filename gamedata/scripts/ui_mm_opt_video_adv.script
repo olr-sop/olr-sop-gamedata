@@ -155,9 +155,31 @@ function opt_video_adv:InitControls(x, y, xml, handler)
 
 	_st = xml:InitStatic("video_adv:templ_item", nil)
 	xml:InitStatic("video_adv:cap_vsync", _st)
-	xml:InitCheck("video_adv:check_vsync", _st)
+	self.check_vsync = xml:InitCheck("video_adv:check_vsync", _st)
+	table.insert(handler.m_preconditions, {func = all_modes, control = _st})
+
+	_st = xml:InitStatic("video_adv:templ_item", nil)
+	xml:InitStatic("video_adv:cap_fps_limit_gameplay", _st)
+	self.list_fps_limit_gameplay = xml:InitComboBox("video_adv:list_fps_limit_gameplay", _st)
+	table.insert(handler.m_preconditions, {func = all_modes, control = _st})
+
+	_st = xml:InitStatic("video_adv:templ_item", nil)
+	xml:InitStatic("video_adv:cap_fps_limit_menu", _st)
+	self.list_fps_limit_menu = xml:InitComboBox("video_adv:list_fps_limit_menu", _st)
 	table.insert(handler.m_preconditions, {func = all_modes, control = _st})
 
 	btn = xml:Init3tButton("video_adv:btn_to_simply", self)
 	handler:Register(btn, "btn_simply_graphic")
+	self:UpdateLimiterState()
+end
+
+function opt_video_adv:UpdateLimiterState()
+	local vsync = self.check_vsync and self.check_vsync:GetCheck()
+	local enabled = not vsync
+	if self.list_fps_limit_gameplay then
+		self.list_fps_limit_gameplay:Enable(enabled)
+	end
+	if self.list_fps_limit_menu then
+		self.list_fps_limit_menu:Enable(enabled)
+	end
 end

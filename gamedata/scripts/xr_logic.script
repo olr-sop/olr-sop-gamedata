@@ -269,7 +269,6 @@ function enable_generic_schemes(ini, npc, stype, section)
 		-- OLR: явное включение общих схем (бывшая регистрация в core).
 		if xrs_ladder then xrs_ladder.set_scheme(ini, npc, "ai_ladders", "ai_ladders") end
 		if xrs_trade then xrs_trade.set_scheme(ini, npc, "trader", "trader") end
-		if olr_ai_hideout then olr_ai_hideout.set_scheme(ini, npc, "olr_hideout", "olr_hideout") end
 
 
 		local combat_section = utils.cfg_get_string(ini, section, "on_combat", npc, false, "")
@@ -319,6 +318,10 @@ function enable_generic_schemes(ini, npc, stype, section)
 			printf("combat_ignore_section= '%s'", combat_ignore_section )
 			xr_combat_ignore.set_combat_ignore_checker(npc, ini, "combat_ignore", combat_ignore_section)
 		end
+
+		-- OLR: укрытие включаем ПОСЛЕ combat_ignore, чтобы его enemy-callback
+		-- стоял последним и не был перетёрт (см. enemy_callback в olr_ai_hideout).
+		if olr_ai_hideout then olr_ai_hideout.set_scheme(ini, npc, "olr_hideout", "olr_hideout") end
 
                 if olr_ai_corpse_detection then
                         olr_ai_corpse_detection.set_scheme(npc,ini,"ai_corpse_detection","ai_corpse_detection")

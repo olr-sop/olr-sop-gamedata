@@ -127,8 +127,7 @@ local function parse_names(s)
 	return t
 end
 
--- Чтение конфига (идемпотентно). Вызывается из init() и точек входа — на
--- случай перезагрузки скриптов раньше core_init.
+-- Чтение конфига (идемпотентно). Вызывается из add_to_binder и evaluate.
 local settings_loaded = false
 local function load_settings()
 	if settings_loaded then return end
@@ -1339,19 +1338,6 @@ end
 -- ==================================================================
 -- Регистрация
 -- ==================================================================
-
-function init()
-	load_settings()
-	dbg("модуль загружен, схема olr_hideout, ev=%d act=%d", ev_hideout, act_hideout)
-	core.ac("load_scheme", xrs_load_scheme)
-	core.ac("logic_enable_schemes", set_scheme)
-	core.ac("logic_disable_schemes", disable_scheme)
-end
-
-function xrs_load_scheme()
-	load_scheme("olr_ai_hideout", "olr_hideout", modules.stype_stalker)
-	dbg("схема зарегистрирована")
-end
 
 function set_scheme(ini, object, scheme, section)
 	local first = db.storage[object:id()].olr_hideout == nil

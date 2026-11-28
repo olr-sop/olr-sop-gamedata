@@ -233,8 +233,10 @@ function disable_generic_schemes(npc, stype)
 	if stype == modules.stype_stalker then
 		xr_combat.disable_scheme(npc, "combat")
 
-		-- reg callback
-		core.tc("logic_disable_schemes", npc, stype)
+		-- OLR: явное выключение общих схем (бывшая регистрация в core).
+		if xrs_ladder then xrs_ladder.disable_scheme(npc, "ai_ladders") end
+		if xrs_trade then xrs_trade.disable_scheme(npc, "trader") end
+		if olr_ai_hideout then olr_ai_hideout.disable_scheme(npc, "olr_hideout") end
 			
 
 		xr_use.disable_scheme(npc, "use")
@@ -264,8 +266,10 @@ function enable_generic_schemes(ini, npc, stype, section)
 		xr_danger.set_danger(npc, ini, "danger", "danger")
 
 
-		-- reg callback
-		core.tc("logic_enable_schemes", ini, npc, stype, section)
+		-- OLR: явное включение общих схем (бывшая регистрация в core).
+		if xrs_ladder then xrs_ladder.set_scheme(ini, npc, "ai_ladders", "ai_ladders") end
+		if xrs_trade then xrs_trade.set_scheme(ini, npc, "trader", "trader") end
+		if olr_ai_hideout then olr_ai_hideout.set_scheme(ini, npc, "olr_hideout", "olr_hideout") end
 
 
 		local combat_section = utils.cfg_get_string(ini, section, "on_combat", npc, false, "")

@@ -104,7 +104,7 @@ function generic_object_binder:update(delta)
 	-- фикс физики
 	if self.load_flag_ph == false then
 		self.load_flag_ph = true
-		core.tc("monster_first_update", self)
+		if xrs_ladder then xrs_ladder.rest_monster_ladder_first(self) end
 		if not self.object:alive() then
 			if xvars and xvars.dead_in_offline[self.object:name()] == true then
 				local shelbone = self.object:get_physics_shell():get_element_by_bone_id(0)
@@ -161,8 +161,6 @@ function generic_object_binder:update(delta)
 	--]]
 	
 	if alive then
-
-		core.tc("monster_update", self, delta)
 
 		-- For traders the mob_trader scheme owns the use tip (can_talk/tip_text).
 		-- The generic cached tip would mask a direct scheme write and never refresh.

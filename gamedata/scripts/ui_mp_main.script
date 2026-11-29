@@ -20,17 +20,43 @@ function mp_main:__finalize()
 end
 
 function mp_main:InitControls()	
-
-	self:Init(0,0,1024,768)
+	-- [ui] uniform-scale support: center the authored 1024x768 group on the virtual canvas;
+	-- in legacy mode k is non-uniform and dx/dy degenerate to 0 (old behavior)
+	-- [ui] canvas offsets: wide screens carry extra width (centered 1024 group);
+	-- tall screens (5:4) are stretched by the engine to fill, so both offsets are 0.
+	local ui_kx = device().width /1024
+	local ui_ky = device().height/768
+	local ui_dx = 0
+	local ui_dy = 0
+	if ui_kx > ui_ky then
+		ui_dx = (device().width/ui_ky - 1024)/2
+	end
+	self:Init(ui_dx,ui_dy,1024,768)
 
 	local xml = CScriptXmlInit()
 	xml:ParseFile("ui_mm_mp.xml")
 	
-	-- The vanilla background video is initialized by the old renderer as a
-	-- static texture. SOP's renderer aborts this Lua callback when it resolves
-	-- the OGM, so use the full-screen multiplayer atlas below on its own.
+	xml:InitStatic("back_video", self)
 	self.map_pic		= xml:InitStatic("static_map_pic", self)
 	local bk			= xml:InitStatic("background", self)
+	local bl = xml:InitStatic("back_left", self)
+	-- [ui] side stubs: cover canvas from screen edges to the centered group;
+	-- on square aspects (dx=0) the stubs are hidden (bg fills via canvas_h)
+	if ui_dx > 0 then
+		bl:SetWndPos(-ui_dx, 0)
+		bl:SetWidth(ui_dx)
+		bl:SetHeight(768)
+	else
+		bl:Show(false)
+	end
+	local br = xml:InitStatic("back_right", self)
+	if ui_dx > 0 then
+		br:SetWndPos(1024, 0)
+		br:SetWidth(ui_dx)
+		br:SetHeight(768)
+	else
+		br:Show(false)
+	end
 	self.map_info		= xml:InitMapInfo("cap_map_info", bk)
 	self:Enable			(true)	
 	
@@ -39,12 +65,6 @@ function mp_main:InitControls()
 	xml:InitStatic		("cap_multiplayer",self)
 	xml:InitStatic		("static_player_name",self)
 	self.player_name	= xml:InitEditBox("edit_player_name", self)
-	local cdkey_caption = xml:InitStatic("cap_cd_key",self)
-	cdkey_caption:Show(false)
-	self.cdkey			= xml:InitCDkey("edit_cd_key", self)
-	self.cdkey:Show		(false)
-	self.cdkey:Enable		(false)
-	self:Register		(self.cdkey, "edit_cd_key")
 	self.dlg_join		= ui_mm_mp_join.mp_join()
 	self.dlg_join:InitControls(121,224, xml, self)
 	self:AttachChild	(self.dlg_join)
@@ -76,13 +96,6 @@ function mp_main:InitControls()
 	self:Register		(self.message_box, "msg_box")	
 	
 	
-	self.cap_download				= xml:InitStatic		("download_static",self)
-	self.text_download				= xml:InitStatic		("download_text",self)
-	self.download_progress			= xml:InitProgressBar	("progress_download", self)
-	self.btn_cancel_download		= xml:Init3tButton		("btn_cancel_download", self)
-	self:Register					(self.btn_cancel_download, "btn_cancel_download")
-	
-	xml:InitStatic					("static_gs_logo",self)
 
 	local _ver = xml:InitStatic		("static_version",self)
 	_ver:SetText					("Direct IP / listen server")
@@ -95,13 +108,13 @@ function mp_main:UpdateControls()
 	opt:SetCurrentValues("mm_mp_server")
 	opt:SetCurrentValues("mm_mp_srv_filter")
 	self:OnGameModeChange()
+	self:OnTabChange()
 	
 	if( level.present() ) then
 		self.btn_create:Enable	(false)
 		self.btn_join:Enable	(false)
 		self.btn_direct_ip:Enable(false)
 		self.tab:Enable			(false)
-		self.cdkey:Enable		(false)
 		self.player_name:Enable	(false)
 	end
 end
@@ -129,14 +142,11 @@ function mp_main:InitCallBacks()
 	self:AddCallback("btn_refresh",			ui_events.BUTTON_CLICKED,	self.OnBtn_Refresh,	self)
 	self:AddCallback("btn_quick_refresh",	ui_events.BUTTON_CLICKED,	self.OnBtn_RefreshQuick,self)
 	self:AddCallback("btn_server_info",		ui_events.BUTTON_CLICKED,	self.OnBtn_SrvInfo,self)	
-	self:AddCallback("radio_net_conn",		ui_events.TAB_CHANGED,		self.OnRadio_NetChanged,self)	
 	
 	-- msg_box
 	self:AddCallback("msg_box",				ui_events.MESSAGE_BOX_YES_CLICKED,			self.OnDirectIP_yes,self)
 	
-	self:AddCallback("edit_cd_key",			ui_events.EDIT_TEXT_COMMIT,	self.OnCDKeyChanged, self)
 	
-	self:AddCallback("btn_cancel_download",	ui_events.BUTTON_CLICKED,	self.OnBtn_CancelDownload,	self)
 end
 
 function mp_main:OnBtn_DirectIP()
@@ -155,13 +165,6 @@ function mp_main:OnDirectIP_yes()
 
 end
 
-function mp_main:OnCDKeyChanged()
-	local cmdstr = ""
-	tmp	= self.cdkey:GetText()
-	cmdstr = "cdkey " .. tmp
-	local console = get_console()	
-	console:execute(cmdstr)
-end
 
 function mp_main:OnBtn_SrvInfo()
 	self.server_list:ShowServerInfo()
@@ -196,7 +199,7 @@ function mp_main:OnTabChange()
 	local tab_id = self.tab:GetActiveId()
 	if tab_id == "client" then
 		self.dlg_join:Show(true)
-		self.btn_join:Enable(false)
+		self.btn_join:Enable(not level.present())
 	elseif tab_id == "options" then
 		self.dlg_options:Show(true)
 	else
@@ -205,28 +208,10 @@ function mp_main:OnTabChange()
 	end
 end
 
-function mp_main:OnRadio_NetChanged()
-	local is_lan = self.radio_net_connection:GetActiveId() == "lan"
-	self.server_list:NetRadioChanged(is_lan)
-	
-	if is_lan then
-		self.server_list:RefreshList(true)
-	else
-		self.server_list:RefreshList(false)
-	end
-	
-	self:OnFilterChange()
-end
 
 function mp_main:OnBtn_Refresh()
-	local is_lan = self.radio_net_connection:GetActiveId() == "lan"
-	if is_lan then
-		self.server_list:RefreshList(true)
-	else
-		self.server_list:RefreshList(false)
-	end
+	self.server_list:RefreshList()
 	self:OnFilterChange()
-
 end
 
 function mp_main:OnBtn_RefreshQuick()
@@ -247,8 +232,9 @@ function mp_main:OnBtn_Create()
 	end
 
 	local console = get_console()
+	self:GatherServerData()
+	self.map_list:SaveMapList()
 	local command = self.map_list:GetCommandLine(self.player_name:GetText())
-	log1("~ MP create command: " .. command)
 	console:execute("main_menu off")
 	console:execute(command)
 end
@@ -272,26 +258,6 @@ function mp_main:GatherServerData()
 	if #(tmp) > 0 then
 		cmdstr = cmdstr .. "/maxplayers=" .. tmp
 	end
-	-- public server ----------------------------------------------------------------
-	tmp = self.check_public_server:GetCheck()
-	if true == tmp then
-		cmdstr = cmdstr .. "/public=1"
-	end
-
-	tmp = self.check_use_battleye:GetCheck()
-    tmp = tmp and self.check_public_server:GetCheck()
-	if true == tmp then
-		cmdstr = cmdstr .. "/battleye=1"
-	else
-		cmdstr = cmdstr .. "/battleye=0"
-	end
-
---   tmp = self.check_battleye_auto_update:GetCheck()
---	if true == tmp then
---		cmdstr = cmdstr .. "/battleye_update=1"
---	else
---		cmdstr = cmdstr .. "/battleye_update=0"
---	end
 	
 	tmp = self.spin_max_ping:GetText()
 	if #(tmp) > 0 then
@@ -327,18 +293,13 @@ function mp_main:GatherServerData()
 	cmdstr = cmdstr .. "/spectrmds=" .. tmp	
 	
 	-- allow voting ------------------------------------------------------------------
-	tmp = self.check_allow_voting:GetCheck()
-	if true == tmp then
-		cmdstr = cmdstr .. "/vote=1"
-	end
+	cmdstr = cmdstr .. "/vote=" .. (self.check_allow_voting:GetCheck() and "1" or "0")
 	-- damage block ------------------------------------------------------------------
 	tmp = self.spin_damage_block:GetText()
 	if #(tmp) > 0 then
 		cmdstr = cmdstr .. "/dmgblock=" .. tmp
 	end
-	if self.check_damage_block:GetCheck() then
-		cmdstr = cmdstr .. "/dmbi=1"
-	end
+	cmdstr = cmdstr .. "/dmbi=" .. (self.check_damage_block:GetCheck() and "1" or "0")
 	-- frag limit ---------------------------------------------------------------------
 	tmp = self.spin_frag_limit:GetText()
 	if #(tmp) > 0 then
@@ -355,19 +316,18 @@ function mp_main:GatherServerData()
 		cmdstr = cmdstr .. "/ffire=" .. tmp
 	end
 	-- auto team balance --------------------------------------------------------------
-	if self.check_auto_team_balance:GetCheck() then
-		cmdstr = cmdstr .. "/abalance=1"
-	end	
+	cmdstr = cmdstr .. "/abalance=" .. (self.check_auto_team_balance:GetCheck() and "1" or "0")
 	-- auto team swap --------------------------------------------------------------
-	if self.check_auto_team_swap:GetCheck() then
-		cmdstr = cmdstr .. "/aswap=1"
-	end		
+	cmdstr = cmdstr .. "/aswap=" .. (self.check_auto_team_swap:GetCheck() and "1" or "0")
 	-- Force respawn --------------------------------------------------------------
-	if self.tab_respawn:GetActiveId() == "reinforcement" then
+	local respawn_mode = self.tab_respawn:GetActiveId()
+	if respawn_mode == "force_respawn" then
 		tmp = self.spin_force_respawn:GetText()
 		if #(tmp) > 0 then
 			cmdstr = cmdstr .. "/frcrspwn=" .. tmp
 		end
+	else
+		cmdstr = cmdstr .. "/frcrspwn=0"
 	end
 	
 	-- ARTEFACTHUNT only ----------------------------------------------	
@@ -388,8 +348,10 @@ function mp_main:GatherServerData()
 			cmdstr = cmdstr .. "/astime=" .. tmp
 		end
 		
-		if self.tab_respawn:GetActiveId() == "artefact_capture" then -- artefact capture selected
+		if respawn_mode == "artefact_capture" then -- artefact capture selected
 			cmdstr = cmdstr .. "/reinf=-1"
+		elseif respawn_mode == "force_respawn" then
+			cmdstr = cmdstr .. "/reinf=0"
 		else
 			tmp = self.spin_reinforcement:GetText()
 			if #(tmp) > 0 then
@@ -398,13 +360,9 @@ function mp_main:GatherServerData()
 		end
 	end
 	-- friendly indicators --------------------------------------------------------------
-	if self.check_friendly_indicators:GetCheck() then
-		cmdstr = cmdstr .. "/fi=1"
-	end	
+	cmdstr = cmdstr .. "/fi=" .. (self.check_friendly_indicators:GetCheck() and "1" or "0")
 	-- friendly indicators --------------------------------------------------------------
-	if self.check_friendly_names:GetCheck() then
-		cmdstr = cmdstr .. "/fn=1"
-	end	
+	cmdstr = cmdstr .. "/fn=" .. (self.check_friendly_names:GetCheck() and "1" or "0")
 	-- anomaly time ---------------------------------------------------------------------	
 	if false == self.check_no_anmalies:GetCheck() then
 		tmp = self.spin_anomaly_time:GetText()
@@ -416,9 +374,7 @@ function mp_main:GatherServerData()
 	end
 
 	-- pda hunt -------------------------------------------------------------------------
-	if self.check_pda_hunt:GetCheck() then
-		cmdstr = cmdstr .. "/pdahunt=1"
-	end	
+	cmdstr = cmdstr .. "/pdahunt=" .. (self.check_pda_hunt:GetCheck() and "1" or "0")
 	
 	-- warm up time ---------------------------------------------------------------------
 	tmp = self.spin_warm_up_time:GetText()
@@ -462,40 +418,3 @@ function mp_main:OnKeyboard(dik, keyboard_action)
    
 	return true
 end
-
-function mp_main:Update()
-	CUIScriptWnd.Update(self)
-	if not self.update_seen then
-		self.update_seen = true
-	end
-	
-	local mm = main_menu.get_main_menu()
-	local sss = mm:GetPatchProgress()
-	
-	if sss:GetInProgress() then
-		self.text_download:Show					(true)
-		self.cap_download:Show					(true)
-		self.download_progress:Show				(true)
-		local _progr							= sss:GetProgress()
-		self.download_progress:SetProgressPos	(_progr)
-		local str								= string.format("%.0f%%(%s)",_progr,sss:GetFlieName())
-		self.text_download:SetText				(str)
-		self.btn_cancel_download:Show			(true)
-	else
-		self.text_download:Show					(false)
-		self.cap_download:Show					(false)
-		self.download_progress:Show				(false)
-		self.btn_cancel_download:Show			(false)
-	end
-end
-
-
-
-function mp_main:OnBtn_CancelDownload()
-	local mm = main_menu.get_main_menu()
-	mm:CancelDownload()
-end
-
-
-
-

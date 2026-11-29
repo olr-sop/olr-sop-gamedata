@@ -2995,7 +2995,7 @@ end
 function barman_gotodolkick()
 	news_manager.send_tip(db.actor, game.translate_string("barman_gotodolkick_0"), nil, "barman", 79000, nil, nil, true, "st_barkeep_short")
 	if not has_alife_info("dolina_killer_dolg_escape_done_krav_have") then
-		news_manager.send_tip(db.actor, game.translate_string("st_nick_major_kravtsov_invitation"), 5, "dolg_exo", 25000, nil, nil, true, "bar_major_kravcov_name")
+		news_manager.send_tip(db.actor, game.translate_string("st_nick_major_kutyshev_invitation"), 5, "dolg_exo", 25000, nil, nil, true, "bar_major_kravcov_name")
 	end
 end
 
@@ -3117,8 +3117,8 @@ function dolina_killers_acessss()
 	if sobj then
 		olr.add_spot(sobj.id, "eliminate_lager_location", game.translate_string("dolina_killers_acessss_map"))
 	end
-	xr_gulag.setGulagRelation("val_x18_exit_base", game_object.friend, db.actor)
-
+	xr_gulag.setGulagRelation("val_smart_killer_north", game_object.neutral, db.actor)
+	
 	for id = 1, 12 do
 		olr.spawn_on_obj("m_rat_new", "lvl4u_darklab_space_restrictor_rats_1")
 	end
@@ -3278,7 +3278,6 @@ end
 
 function out_death_lamp()
 	news_manager.send_tip(db.actor, game.translate_string("out_death_lamp_0"), nil, "money_found", 39000)
-	get_console():execute("cam_inert 0.35")
 	level.add_pp_effector("camera_postprocess\\black.ppe", 20131, false)
 	nik_dialog.out_item_much("af_lamp",1)
 	db.actor:give_money(3000)
@@ -3287,7 +3286,6 @@ end
 
 function out_death_lamp_osved()
 	news_manager.send_tip(db.actor, game.translate_string("out_death_lamp_osved_0"), nil, "money_found", 39000)
-	get_console():execute("cam_inert 0.35")
 	level.add_pp_effector("camera_postprocess\\black.ppe", 20131, false)
 	nik_dialog.out_item_much("af_lamp",1)
 	db.actor:give_money(1500)
@@ -5549,46 +5547,6 @@ function start_greh_prisoning_rush_spawn()
 	olr.spawn_on_obj("sim_respawn_killer_general", "military_spawn_rest_one_0000", 2)
 end
 
-function set_rand_grehs()
-
-	local grehs = {
-		["lvl9_military_stalker"] = true,
-		["lvl9_military_stalker_0000"] = true,
-		["lvl9_military_stalker_0001"] = true,
-		["lvl9_military_stalker_0002"] = true,
-		["lvl9_military_stalker_0003"] = true,
-		["lvl9_military_stalker_0004"] = true,
-		["lvl9_military_stalker_0005"] = true,
-		["lvl9_military_stalker_0008"] = true,
-		["lvl9_military_stalker_0009"] = true,
-		["lvl9_military_stalker_0010"] = true,
-		["lvl9_military_stalker_0011"] = true
-	}
-
-	local visuals = {
-		[[actors\dark_stalker\dark_stalker_1]],
-		[[actors\dark_stalker\dark_stalker_2]],
-		[[actors\dark_stalker\dark_stalker_raven]],
-		[[actors\dark_stalker\dark_stalker_3]]
-	}
-
-	for section, _ in pairs(grehs) do
-		local npc = alife():object(section)
-		if npc and IsStalker(npc) then
-			local gvid = npc.m_game_vertex_id
-			if game_graph():valid_vertex_id(gvid) and alife():level_name(game_graph():vertex(gvid):level_id()) == "l09_military" then
-				local pk = get_netpk(npc, 1)
-				if pk:isOk() then
-					local data = pk:get()
-					data.visual_name = visuals[math.random(#visuals)]
-					data.character_name = ""
-					pk:set(data)
-				end
-			end
-		end
-	end
-end
-
 function sarcosms()
 	olr.kill_mon_in_radius(db.actor:position(), 250)
 	news_manager.send_tip(db.actor, game.translate_string("sarcosms_0"), nil, "unknown", 10000)
@@ -7734,13 +7692,8 @@ function bun_swatoy_look_hey()
 	olr.snd([[ambient\special\radar_bunker_saint_appearing]])
 end
 
-function remove_cam_inert_timer()
-	get_console():execute("cam_inert 0.2")
-end
 
 function punk_ass_mf_svatoy()
-	get_console():execute("cam_inert 0.9")
-	olr_timers.st_timer("remove_cam_inert_timer", 1, "nick.remove_cam_inert_timer()")
 	local target = alife():object("lvl12_radar_bunker_staler_undead_olr_0001")
 	if target then
 		local cobj = level.object_by_id(target.id)
@@ -8292,12 +8245,16 @@ function give_bablo_patnashka_osved(t1,t2)
 	olr_timers.st_timer("braindok_navodka_timer_patnashka", 11000, "nick.braindok_navodka_timer_patnashka()")
 end
 
+function precond_bablo_braindok_navodka(actor,npc)
+	return actor:money() >= 1500
+end
+
 function give_bablo_braindok_navodka(t1,t2)
 	local npc=t1
 	if npc:id()==db.actor:id() then
 		npc=t2
 	end
-	dialogs.relocate_money(npc,5000,"out")
+	dialogs.relocate_money(npc,1500,"out")
 	olr_timers.st_timer("braindok_navodka_timer", 5000, "nick.braindok_navodka_timer()")
 end
 
@@ -8525,7 +8482,6 @@ function greh_multicutscene_one_strnt(actor)
 
 	olr.del_noparent_weapons()
 
-	get_console():execute("cam_inert 0.2")
 --[[
 	db.actor:disable_info_portion("bolezn_parazity_info")
 	if olr_timers.has_timer("bolezn_parasite_timer") then
@@ -8540,7 +8496,7 @@ function greh_multicutscene_one_strnt(actor)
 	db.actor:give_info_portion("bolezn_beshenstvo_info_first_dis")
 	db.actor:give_info_portion("bolezn_beshenstvo_info_lech")
 --]]
-	delete_netspawn_objects("lvl9_military_stalker_0007")
+	delete_netspawn_objects("mil_sin_leader")
 --[[
 	db.actor:disable_info_portion("bolezn_sibyazva_info")
 	db.actor:disable_info_portion("bolezn_sibyazva_info_m")
@@ -8795,7 +8751,7 @@ function start_talk_dolg_garbage_sms()
 end
 
 function del_uchenyys_greh()
-	delete_netspawn_objects({ "lvl9_military_stalker_0030", "lvl9_military_stalker_0029", "lvl9_military_stalker_0028", "lvl9_military_physic_object_0167", "lvl9_military_stalker_0031", "lvl9_military_stalker_0008", "lvl9_military_stalker_0021" })
+	delete_netspawn_objects({ "lvl9_military_stalker_0030", "lvl9_military_stalker_0029", "lvl9_military_stalker_0028", "lvl9_military_physic_object_0167", "lvl9_military_stalker_0008", "lvl9_military_stalker_0021" })
 end
 
 
@@ -9053,8 +9009,6 @@ end
 function bun_swatoy_rush_sms()
 	olr.kill_mon_in_radius(db.actor:position(), 150)
 	news_manager.send_tip(db.actor, game.translate_string("bun_swatoy_rush_sms"), math.random(1000, 3000), "hero", 15000, nil, nil, true, xr_effects.get_real_actor_name())
-	get_console():execute("cam_inert 0.9")
-	olr_timers.st_timer("remove_cam_inert_timer", 1, "nick.remove_cam_inert_timer()")
 	level.disable_input()
 	level.hide_indicators()
 	bind_stalker.hide_weapon()
@@ -9702,7 +9656,6 @@ end
 function lech_parasite_now()
 --[[
 	get_hud():RemoveCustomStatic("actor_bolezn",true)
-	get_console():execute("cam_inert 0.2")
 	db.actor:disable_info_portion("bolezn_parazity_info")
 
 	if olr_timers.has_timer("bolezn_parasite_timer") then
@@ -9743,7 +9696,6 @@ end
 
 function del_timers_beshenstvo()
 --[[
-	get_console():execute("cam_inert 0.2")
 	get_hud():RemoveCustomStatic("actor_bolezn",true)
 
 	if olr_timers.has_timer("bolezn_beshenstvo_timer") then
@@ -9866,14 +9818,12 @@ function spwan_mercs_fordocs()
 end
 
 function camlook_dol_lampa_first()
-	get_console():execute("cam_inert 0.9")
 	local obj = alife():object("warlab_prefix_lights_hanging_lamp_0144")
 	if obj then
 		local lokobj = level.object_by_id(obj.id)
 		local pos = lokobj:bone_position("link")
 		local vDir = pos:sub(db.actor:position())
 		db.actor:set_actor_direction(-vDir:getH())
-		olr_timers.st_timer("remove_cam_inert_timer", 1, "nick.remove_cam_inert_timer()")
 	end
 end
 
@@ -9960,20 +9910,20 @@ function actor_has_bsyblockirator_dol()
 	return nik_dialog.item_much("psy_blocerator",1) ~= false 
 end
 
-function del_halavniy_shlem()
-	if has_alife_info("dolina_barman_house_doki_info") then
-		local sim = alife()
-		for id=1, 65534 do
-			local obj = sim:object(id)
-			if obj then
-				local sect = obj:section_name()
-				if sect == "psy_blocerator" and obj.id == xvars.id_psyblock_garbage then 
-					sim:release(obj)
-				end					
-			end
-		end
-	end
-end
+--function del_halavniy_shlem()
+--	if has_alife_info("dolina_barman_house_doki_info") then
+--		local sim = alife()
+--		for id=1, 65534 do
+--			local obj = sim:object(id)
+--			if obj then
+--				local sect = obj:section_name()
+--				if sect == "psy_blocerator" and obj.id == xvars.id_psyblock_garbage then 
+--					sim:release(obj)
+--				end					
+--			end
+--		end
+--	end
+--end
 
 function actor_on_garbage_now(actor,npc)
 	local level_name = level.name()
@@ -11772,23 +11722,11 @@ function leader_freedom_bablodoor_precond(actor,npc)
 	return actor:money() >= 4000
 end
 
-function dvepatsot_k_have(actor,npc)
+function one_k_have(actor,npc)
 	return actor:money() >= 1000
 end
 
-function dvepatsot_k_have_real(actor,npc)
-	return actor:money() >= 1000
-end
-
-function dvepatsot_give_money_real(t1,t2)
-	local npc=t1
-	if npc:id()==db.actor:id() then
-		npc=t2
-	end
-	dialogs.relocate_money(npc,1000,"out")
-end
-
-function dvepatsot_give_money(t1,t2)
+function one_k_give_money(t1,t2)
 	local npc=t1
 	if npc:id()==db.actor:id() then
 		npc=t2

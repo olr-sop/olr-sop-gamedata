@@ -2,6 +2,8 @@
 
 local walk_on = true
 local loadedsim = false
+local scan_id = 1
+local SCAN_PER_FRAME = 512
 tabst = {}
 
 local montabl = {
@@ -19,13 +21,32 @@ local montabl = {
 	[clsid.script_stalker] = true
 }
 
+local function compact_tabst()
+	local seen = {}
+	for i = #tabst, 1, -1 do
+		local obj = tabst[i]
+		local id = obj and obj.id
+		if id ~= nil then
+			if seen[id] then
+				table.remove(tabst, i)
+			else
+				seen[id] = true
+			end
+		end
+	end
+end
+
 function update(delta)
 	if db.actor then
 		if loadedsim == false and walk_on == true then
 			if not has_alife_info("delll_maniken_gg") then return end
 			--news_manager.send_tip(db.actor, game.translate_string("update_0"), nil, "freedom", 59000)
 			local sim = alife()
-			for id = 1, 65534 do
+			local last_id = scan_id + SCAN_PER_FRAME - 1
+			if last_id > 65534 then
+				last_id = 65534
+			end
+			for id = scan_id, last_id do
 				local kill = sim:object(id)
 				if kill then
 					if montabl[kill:clsid()] then
@@ -35,12 +56,17 @@ function update(delta)
 								if sim:object(kill.id).level_name ~= level.name() then
 									--olr.add_spot_on_map( kill.id,"green_location", kill:name() )
 									table.insert(tabst, kill)
-									loadedsim = true
 								end
 							end
 						end
 					end
 				end
+			end
+			scan_id = last_id + 1
+			if scan_id > 65534 then
+				scan_id = 1
+				loadedsim = true
+				compact_tabst()
 			end
 			--log1("offline walkers - ["..#tabst.."]")
 		end

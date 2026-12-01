@@ -14,8 +14,7 @@ end
 local check_period
 
 if not editor() then
-	check_period = game.CTime()
-	check_period:setHMSms( 0, 0, 0, 50000 )
+	check_period = 50000
 
 	CTime_0 = game.CTime()
 end
@@ -65,7 +64,7 @@ function r_2nums( spawn_ini, section, line, def1, def2 )
 	if spawn_ini:line_exist( section, line ) then
 		-- если default-ов больше, чем значений в ini, то забить недостающие последним значением из ini
 		local t = parse_nums( spawn_ini:r_string( section, line ) )
-		local n = table.getn( t )
+		local n = #( t )
 
 		if n == 0 then
 			return def1, def2
@@ -414,14 +413,16 @@ end
    подходит ли он гулагу, подходит ли он хоть на одну работу
 ]]
 
-function se_smart_terrain:smart_terrain_accepts_obj( obj, obj_agreement )
+function se_smart_terrain:smart_terrain_accepts_obj( obj, obj_agreement, community, is_stalker )
 	if obj_agreement == disagreed then
 --		printf("[%s] disagreed", obj:name())
 		return false
 	end
 
 	if obj_agreement == agreed_exclusive or self.gulag:get_non_exclusive_population() < self.gulag.capacity_non_exclusive then
-		local community, is_stalker = self:get_obj_community( obj )
+		if community == nil then
+			community, is_stalker = self:get_obj_community( obj )
+		end
 
 		if self.accepted_communities and not self.accepted_communities[community] then
 			return false
@@ -453,42 +454,28 @@ end
 -- TODO а если в начале эксклюзивный, а потом в любой?
 -- вариант: any=condlist
 function se_smart_terrain:obj_accepts_smart_terrain( obj )
-	if obj.smart_terrain_conditions then
-		local any_exclusive = false
-		local s
-
-		for name, condlist in pairs(obj.smart_terrain_conditions) do
-			s = xr_logic.pick_section_from_condlist( db.actor_proxy, obj, condlist )
-
-			if s ~= nil then
-				if name == "none" then				
-					return disagreed
-			 	elseif name == self:name() then
---					if obj:name() == "esc_wolf" then
---						printf("[%s] obj_accepts_smart_terrain[%s] = agreed_exclusive", self:name(), obj:name())
---					end
-					return agreed_exclusive
-				end
-			else
-				-- Если текущий смарттеррейн эксклюзивный и недоступен
-				if name == self:name() then
-					return disagreed
-				end
+	local t = obj.smart_terrain_conditions
+	if t then
+		-- Сначала проверяем эксклюзивность именно этого смарта.
+		-- Остальные условия из [smart_terrains] на результат не влияют,
+		-- поэтому не вычисляем их на каждый вызов enabled.
+		-- При одновременно истинных none и self приоритет у self:
+		-- эксклюзивный смарт доступен, значит идём в него.
+		local self_cond = t[self:name()]
+		if self_cond then
+			if xr_logic.pick_section_from_condlist( db.actor_proxy, obj, self_cond ) ~= nil then
+				return agreed_exclusive
 			end
+			-- Если текущий смарттеррейн эксклюзивный и недоступен
+			return disagreed
 		end
 
-		-- Надо убедиться что эксклюзивный смарттеррейн доступен, прежде чем запрещать все остальные
---		if any_exclusive then
---			if obj:name() == "gar_bandit_agr_10" then
---				printf("[%s] obj_accepts_smart_terrain[%s] = disagreed. excl=%s", self:name(), obj:name(), tostring(any_exclusive))
---			end
---			return disagreed
---		end
+		-- Общий запрет всех смартов.
+		local none_cond = t.none
+		if none_cond and xr_logic.pick_section_from_condlist( db.actor_proxy, obj, none_cond ) ~= nil then
+			return disagreed
+		end
 	end
-
---	if obj:name() == "esc_wolf" then
---		printf("[%s] obj_accepts_smart_terrain[%s] = agreed", self:name(), obj:name())
---	end
 
 	return agreed
 end
@@ -499,37 +486,32 @@ end
 function se_smart_terrain:enabled(obj)
 	-- DEBUG
 	if self.disabled then
---		printf("[smart_terrain %s] DISABLED obj=%s (self.disabled)", self:name(), obj:name())
-		return false
-	end
-	--------
-	self:register_if_needed()
-	self:initialize_if_needed()
-
-	if self:is_elimination_active() then
 		return false
 	end
 
-	if self:is_gulag_available() and not self.population_locked then
-		local b = self:obj_accepts_smart_terrain( obj )
-		local a = self:smart_terrain_accepts_obj( obj, b )
+	if not self.registred then
+		self:register_if_needed()
+	end
+	if not self.initialized then
+		self:initialize_if_needed()
+	end
 
---		if obj:name() == "esc_wolf" then
---			if a == true then
---				printf("[smart_terrain %s] ENABLED obj=%s exclusive=%s", self:name(), obj:name(), tostring(b))
---			else
---				printf("[smart_terrain %s] DISABLED obj=%s  accept_obj = %s", self:name(), obj:name(), tostring(b))
---			end
---		end
-
-		return a
-	else
-
---		if obj:name() == "esc_wolf" then
---			printf("[smart_terrain %s] DISABLED not_enabled", self:name())
---		end
+	if not self:is_gulag_available() then
 		return false
 	end
+
+	if self.population_locked then
+		return false
+	end
+
+	-- Дешёвый фильтр по группировке до вычисления condlist-ов.
+	local community, is_stalker = self:get_obj_community( obj )
+	if self.accepted_communities and not self.accepted_communities[community] then
+		return false
+	end
+
+	local b = self:obj_accepts_smart_terrain( obj )
+	return self:smart_terrain_accepts_obj( obj, b, community, is_stalker )
 end
 
 -- возвращает меру подходящести персонажа смарттерейну.
@@ -741,15 +723,20 @@ function se_smart_terrain:task( obj )
 end
 
 -- может ли данный гулаг создаться в данный момент?
-function se_smart_terrain:is_gulag_available()
+function se_smart_terrain:is_gulag_available(update)
+	local available
 	if self.gparams.cond then
-		local bb = xr_logic.pick_section_from_condlist( db.actor_proxy, self, self.gparams.cond ) ~= nil
-		self:show_smart_debug_spot(bb)
-		return bb
+		if update or self.cond_res == nil then
+			self.cond_res = xr_logic.pick_section_from_condlist( db.actor_proxy, self, self.gparams.cond ) ~= nil
+		end
+		available = self.cond_res
 	else
-		self:show_smart_debug_spot(true)
-		return true
+		available = true
 	end
+	if sim_statistic.show_smart_spot == true then
+		self:show_smart_debug_spot(available)
+	end
+	return available
 end
 
 function se_smart_terrain:show_smart_debug_spot(avail)
@@ -1133,43 +1120,50 @@ function se_smart_terrain:update()
 		return
 	end
 
---	self:initialize_if_needed()
+	local now = game.get_game_time()
+	local refresh = self.check_time < now
 
-	if self:is_gulag_available() then
-		if self.check_time < game.get_game_time() then
-			self.check_time = game.get_game_time() + check_period
-
-			-- проверять, не собрался ли кто-то к этому времени уже уходить
-			for id, npc_info in pairs( self.npc_info ) do
-				local should_leave = false
-				local reason = ""
-
-				-- Проверка времени пребывания
-				if npc_info.stay_end < game.get_game_time() then
-					should_leave = true
-					reason = "stay time expired"
-				-- Проверка дополнительных условий (если заданы)
-				elseif npc_info.cond and xr_logic.pick_section_from_condlist( db.actor_proxy, npc_info.se_obj, npc_info.cond ) == nil then
-					should_leave = true
-					reason = "condition failed"
-				end
-
-				if should_leave then
-					--log1(string.format("[smart_terrain %s] %s leaving, reason: %s", self:name(), npc_info.name, reason))
-					self:unregister_npc( npc_info.se_obj )
-				end
-			end
-
-			if self.gulag:get_population() == 0 then
-				self:remove_gulag()
-			else
-				self.gulag:update()
-			end
-		end
-	else
+	if not self:is_gulag_available(refresh) then
 		self:remove_gulag()
+		return
+	end
+
+	if not refresh then
+		return
+	end
+
+	self.check_time = game.CTime()
+	self.check_time:setHMSms( 0, 0, 0, check_period + math.random( 0, 5000 ) )
+	self.check_time:add( now )
+
+	-- проверять, не собрался ли кто-то к этому времени уже уходить
+	for id, npc_info in pairs( self.npc_info ) do
+		local should_leave = false
+		local reason = ""
+
+		-- Проверка времени пребывания
+		if npc_info.stay_end < game.get_game_time() then
+			should_leave = true
+			reason = "stay time expired"
+		-- Проверка дополнительных условий (если заданы)
+		elseif npc_info.cond and xr_logic.pick_section_from_condlist( db.actor_proxy, npc_info.se_obj, npc_info.cond ) == nil then
+			should_leave = true
+			reason = "condition failed"
+		end
+
+		if should_leave then
+			--log1(string.format("[smart_terrain %s] %s leaving, reason: %s", self:name(), npc_info.name, reason))
+			self:unregister_npc( npc_info.se_obj )
+		end
+	end
+
+	if self.gulag:get_population() == 0 then
+		self:remove_gulag()
+	else
+		self.gulag:update()
 	end
 end
+
 
 --------------------
 function on_death( obj_id )

@@ -23,7 +23,7 @@ function GetRPM(section)
 	local mag_size = ini_sys:r_float(section,"ammo_mag_size")
 	
 	if rpm > 200 then
-		rpm = math.pow((rpm - 200)/720,2)*100 + 15
+		rpm = ((rpm - 200)/720)^2*100 + 15
 	else
 		rpm = rpm/14
 	end
@@ -54,7 +54,7 @@ function GetDamageMP(section)
 	if val < 1.05 then
 		val = val*100-30
 	else
-		val = 75 + math.pow(val/4,2)*25
+		val = 75 + (val/4)^2*25
 	end
 	
 	return normalize(val)	
@@ -74,7 +74,7 @@ function GetHandling(section)
 	local PDM_disp_vel_factor	= read_if_exist(ini_sys, section, "PDM_disp_vel_factor", 1) 
 	
 	if control_inertion_factor < 2 and PDM_disp_base < 1.5 then
-		val = (1 - math.pow(PDM_disp_vel_factor - 0.5, 2) + math.pow(2 - control_inertion_factor,2))*50	
+		val = (1 - (PDM_disp_vel_factor - 0.5)^2 + (2 - control_inertion_factor)^2)*50
 	else
 		val = 15 - (2*PDM_disp_base + control_inertion_factor)
 	end	
@@ -108,7 +108,7 @@ function GetAccuracy(section)
 	local fir = math.log10(1/(fire_dispersion_base*k_disp))
 	local inc = math.log10(1/(cam_dispersion/10 + cam_dispersion_inc))
 	local dis = math.log10(1/(cam_dispersion*cam_step_angle_horz))
-	local fra = math.pow(cam_dispersion_frac,1.5)
+	local fra = cam_dispersion_frac^1.5
 	
 	
 	val =  30*fir + 15*dis*fra + 0.02*rpm*inc*fra

@@ -869,14 +869,14 @@ function CKampManager:proceedRole(npc, director)
 		
 		-- Если мы решили говорить историю, надо выбрать какую именно говорить.
 		if sound == "play_story" and self.selected_story == nil and db.story_by_id[npc_id] ~= nil then
-			local story_num = table.getn(db.story_by_id[npc_id])
+			local story_num = #(db.story_by_id[npc_id])
 			if story_num > 0 then
 				self.selected_story = db.story_by_id[npc_id][math.random(story_num)]
 			end			
 		end
 
 		self.npc[npc_id].begin = time_global()
-		if table.getn(temp) == 0 then
+		if #(temp) == 0 then
 			-- нет допустимых состояний - безопасный фолбэк (не роняем math.random)
 			dbg("no states for [%s] in [%s]", npc:name(), tostring(self.kamp_state))
 			if self.npc[npc_id].states["wait"] then
@@ -885,7 +885,7 @@ function CKampManager:proceedRole(npc, director)
 				state = "declarate"
 			end
 		else
-			state = temp[math.random(table.getn(temp))]
+			state = temp[math.random(#(temp))]
 		end
 		self.npc[npc_id].state_selected = state
 		self.npc[npc_id].state_idle = math.random(15000,20000)		
@@ -900,7 +900,7 @@ function CKampManager:proceedRole(npc, director)
 		local av = self.avail_state[self.kamp_state]
 		local role_states = (director and av.directed) or av.undirected or av.directed or {}
 		local state_valid = false
-		for i = 1, table.getn(role_states) do
+		for i = 1, #(role_states) do
 			if role_states[i] == state then
 				state_valid = true
 				break

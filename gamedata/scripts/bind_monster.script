@@ -33,6 +33,7 @@ class "generic_object_binder" (object_binder)
 function generic_object_binder:__init(obj) super(obj)
 	self.loaded = false
 	self.load_flag_ph = false
+	self.tip = nil
 end 
 
 function generic_object_binder:reload(section)
@@ -41,6 +42,7 @@ end
 
 function generic_object_binder:reinit()
 	object_binder.reinit(self)
+	self.tip = nil
 
 	-- У торговца нет поддержки перемещения
 	if self.object:clsid() ~= clsid.script_trader then
@@ -72,6 +74,9 @@ function generic_object_binder:net_destroy()
 	end
 	
 	db.del_obj(self.object)
+	if db.controllers then
+		db.controllers[self.object:id()] = nil
+	end
 	db.storage[self.object:id()] = nil
 
 	object_binder.net_destroy(self)
@@ -99,7 +104,7 @@ function generic_object_binder:update(delta)
 	-- фикс физики
 	if self.load_flag_ph == false then
 		self.load_flag_ph = true
-		core.tc("monster_first_update", self)
+		if xrs_ladder then xrs_ladder.rest_monster_ladder_first(self) end
 		if not self.object:alive() then
 			if xvars and xvars.dead_in_offline[self.object:name()] == true then
 				local shelbone = self.object:get_physics_shell():get_element_by_bone_id(0)
@@ -113,14 +118,14 @@ function generic_object_binder:update(delta)
 	-- Обработка трупа для срезки частей
 	-- Если труп то дальнейший апдейт гасим, ибо смысла нет (возможно только паразиты, но это формально еще "живой" зомбу делает а не мёртвый
 	-- Если что это можно будет и овердрайвить потом
-	if not self.object:alive() then
+	local alive = self.object:alive()
+	if not alive then
 		local looted = xr_logic.pstor_retrieve(self.object, "looted", nil)
-		if not looted then
-			self.object:set_callback(callback.use_object, self.use_callback, self)
-			self.object:set_tip_text("st_butcher_field_dress")
-		else
-			self.object:set_callback(callback.use_object, nil)
-			self.object:set_tip_text("")
+		local tip = looted and "" or "st_butcher_field_dress"
+		if self.tip ~= tip then
+			self.tip = tip
+			self.object:set_callback(callback.use_object, looted and nil or self.use_callback, self)
+			self.object:set_tip_text(tip)
 		end
 		return
 	end
@@ -155,14 +160,16 @@ function generic_object_binder:update(delta)
 	end	
 	--]]
 	
-	if self.object:alive() then
+	if alive then
 
-		core.tc("monster_update", self, delta)
-
-		if self.object:is_talk_enabled() then
-			self.object:set_tip_text("character_use")
-		else
-			self.object:set_tip_text("")
+		-- For traders the mob_trader scheme owns the use tip (can_talk/tip_text).
+		-- The generic cached tip would mask a direct scheme write and never refresh.
+		if cls ~= clsid.script_trader then
+			local tip = self.object:is_talk_enabled() and "character_use" or ""
+			if self.tip ~= tip then
+				self.tip = tip
+				self.object:set_tip_text(tip)
+			end
 		end
 
 		--	not olr_protected.is_no_offline_alife_obj(self.object:name()) and
@@ -187,7 +194,7 @@ function generic_object_binder:update(delta)
 						end
 						self.object:set_custom_panic_threshold(1)
 						local snds = {sound.take_damage, sound.panic, sound.idle}
-						local snd = snds[mrandom(1, table.getn(snds))]
+						local snd = snds[mrandom(1, #(snds))]
 						action(self.object, anim(anim.lie_idle, 0), sound(snd), cond(cond.sound_end))
 					end
 				elseif self.control_override and not blow_active then
@@ -651,7 +658,9 @@ function generic_object_binder:death_callback(victim, who)
 
 	smart_terrain.on_death( self.object:id() )
 	
-	news_main.on_death(victim, who) -- Потерялось, мэх	
+	if news_main and news_main.queue_death then
+		news_main.queue_death(victim, who)
+	end
 	
 	-- Отрубаем коллбэки
 	victim:set_callback(callback.death,nil)
@@ -686,6 +695,9 @@ function generic_object_binder:net_spawn(sobject)
     end
 
 	local self_object_cls = self.object:clsid()
+	if self_object_cls == clsid.controller_s then
+		db.controllers[self.object:id()] = self.object
+	end
 	if self_object_cls == clsid.fracture or self_object_cls == clsid.fracture_s or
 		self_object_cls == clsid.flesh_s or
 		self_object_cls == clsid.flesh or
@@ -698,6 +710,13 @@ function generic_object_binder:net_spawn(sobject)
 	then
 		self.object:disable_trade()
     end
+
+	-- OLR: fake-death is decided per zombie on first online spawn,
+	-- not by a global 1..65534 scan on level change.
+	if (self_object_cls == clsid.zombie or self_object_cls == clsid.zombie_s)
+	   and olr and olr.apply_zombie_fake_death then
+		olr.apply_zombie_fake_death(self.object)
+	end
 
     --db.add_obj(self.object)
 

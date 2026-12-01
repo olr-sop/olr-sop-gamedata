@@ -188,6 +188,7 @@ function CSurgeManager:initialize()
 	self.fade_sound_played = false
 	self.quake_kick_t0 = nil
 	self.quake_kick_amp = 0
+	self.hit_cam_lerp_until = nil
 
 	self.condlist = {}
 	self.survive = {}
@@ -449,12 +450,31 @@ function CSurgeManager:build_schedule()
 		#self.tail_sound_at)
 end
 
+-- Every surge effect owns a fixed id. Always remove the id before adding it
+-- again: the engine's RemoveCamEffector/RemovePPEffector stop only the first
+-- matching effector, so a duplicate left by a load/restart would stay active
+-- forever and hide later effects. These ids must stay unique across scripts.
+function CSurgeManager:clear_effects()
+	level.remove_cam_effector(earthquake_cam_eff)
+	for i = 1, #SURGE_HIT_CAM_IDS do
+		level.remove_cam_effector(SURGE_HIT_CAM_IDS[i])
+	end
+	level.remove_cam_effector(sleep_cam_eff)
+	level.remove_pp_effector(surge_attack_pp_eff)
+	level.remove_pp_effector(surge_loop_pp_eff)
+	level.remove_pp_effector(surge_release_pp_eff)
+	level.remove_pp_effector(sleep_fade_pp_eff)
+	self:remove_gain_pp_effectors()
+	self.hit_cam_lerp_until = nil
+end
+
 function CSurgeManager:start_surge_loop()
 	if (not self.started) or (self.effector_set) then
 		return
 	end
 
 	level.remove_pp_effector(surge_attack_pp_eff)
+	level.remove_pp_effector(surge_loop_pp_eff)
 	level.add_pp_effector("event\\surge_loop.ppe", surge_loop_pp_eff, true)
 	self.effector_set = true
 	self.attack_pending = false
@@ -482,6 +502,11 @@ function CSurgeManager:update()
 	if not (self.started) then
 		self.loaded = false
 
+		if (time_global() < (self.start_check_time or 0)) then
+			return
+		end
+		self.start_check_time = time_global() + 1000
+
 		local g_time = game.get_game_time()
 
 		if (self.time_forwarded) then
@@ -500,11 +525,6 @@ function CSurgeManager:update()
 		if (elapsed < self._delta) then
 			return
 		end
-
-		if (time_global() < (self.start_check_time or 0)) then
-			return
-		end
-		self.start_check_time = time_global() + 1000
 
 		if (xr_logic.pick_section_from_condlist(db.actor, nil, self.condlist) ~= "true") then
 			log1("---> surge: actor condlist ~= true")
@@ -536,6 +556,22 @@ function CSurgeManager:update()
 		end
 	end
 
+	local fade = self:surge_fade_progress()
+
+	-- add_cam_effector_lerp puts the effector into the deferred list; a factor
+	-- set in the same frame is lost (GetCamEffector sees active effectors only).
+	-- Reapply it while the animator lives so the 10% cover hit is visible.
+	if self.hit_cam_lerp_until then
+		local now = time_global()
+		for id, until_t in pairs(self.hit_cam_lerp_until) do
+			if now <= until_t then
+				level.set_cam_effector_factor(id, SURGE_HIT_COVER_FACTOR)
+			else
+				self.hit_cam_lerp_until[id] = nil
+			end
+		end
+	end
+
 	-- Громкость гула: разгон к t4, затухание от t4, затем тихий фон до конца выброса
 	if (self.blowout_sound) then
 		local up = 1
@@ -547,8 +583,8 @@ function CSurgeManager:update()
 				up = 0.05
 			end
 		end
-		local vol = up * (1 - self:surge_fade_progress())
-		if (self:surge_fade_progress() >= 1) then
+		local vol = up * (1 - fade)
+		if (fade >= 1) then
 			vol = SURGE_RUMBLE_FLOOR
 		end
 		xr_sound_cop.set_volume_sound_looped(db.actor:id(), "blowout_rumble", vol)
@@ -571,7 +607,7 @@ function CSurgeManager:update()
 				self.quake_kick_t0 = nil
 			end
 		end
-		quake_progress = (quake_progress + kick) * (1 - self:surge_fade_progress())
+		quake_progress = (quake_progress + kick) * (1 - fade)
 		if (quake_progress > 1) then
 			quake_progress = 1
 		end
@@ -580,7 +616,7 @@ function CSurgeManager:update()
 	end
 
 	-- Полное затухание: гасим тряску и снимаем cam; гул остаётся тихим фоном до конца
-	if (self:surge_fade_progress() >= 1) and not (self.fade_done) and (self.second_message_given or self.blowout_sound) then
+	if (fade >= 1) and not (self.fade_done) and (self.second_message_given or self.blowout_sound) then
 		self.fade_done = true
 		if (self.second_message_given) then
 			xr_sound_cop.stop_sound_looped(db.actor:id(), "surge_earthquake_sound_looped")
@@ -616,6 +652,7 @@ function CSurgeManager:update()
 				end
 				if (self.effector_set) then
 					if (diff_sec < self.hit_times[SURGE_HIT_COUNT] + SURGE_RELEASE_DELAY) then
+						level.remove_pp_effector(surge_loop_pp_eff)
 						level.add_pp_effector("event\\surge_loop.ppe", surge_loop_pp_eff, true)
 						self.release_started = false
 					else
@@ -627,6 +664,7 @@ function CSurgeManager:update()
 					if (diff_sec >= self.attack_start + self:get_attack_len()) then
 						self:start_surge_loop()
 					else
+						level.remove_pp_effector(surge_attack_pp_eff)
 						level.add_pp_effector("event\\surge_fade_attack.ppe", surge_attack_pp_eff, false)
 						level.set_pp_effector_factor(surge_attack_pp_eff, SURGE_ATTACK_MIN_FACTOR)
 						self.attack_pending = true
@@ -635,6 +673,7 @@ function CSurgeManager:update()
 				end
 				if (self.second_message_given) and (diff_sec < self.hit_times[SURGE_HIT_COUNT] + SURGE_FADE_TIME) then
 					xr_sound_cop.play_sound_looped(db.actor:id(), "surge_earthquake_sound_looped")
+					level.remove_cam_effector(earthquake_cam_eff)
 					level.add_cam_effector_lerp("camera_effects\\earthquake.anm", earthquake_cam_eff, true)
 					self.quake_t0 = time_global() - math.max(0, diff_sec - self.quake_time) * 1000
 				end
@@ -768,10 +807,15 @@ function CSurgeManager:update()
 					cam_path = "camera_effects\\fatigue.anm"
 				end
 				dbg("hit %d impact: cam=%s", hit_i, cam_path)
+				level.remove_cam_effector(SURGE_HIT_CAM_IDS[hit_i])
 				if (self:actor_cover()) then
 					-- В укрытии анимация играет на 10% силы (lerp-эффектор умеет фактор)
-					level.add_cam_effector_lerp(cam_path, SURGE_HIT_CAM_IDS[hit_i], false)
-					level.set_cam_effector_factor(SURGE_HIT_CAM_IDS[hit_i], SURGE_HIT_COVER_FACTOR)
+					local len = level.add_cam_effector_lerp(cam_path, SURGE_HIT_CAM_IDS[hit_i], false)
+					local until_t = time_global() + (tonumber(len) or 1) * 1000
+					if not self.hit_cam_lerp_until then
+						self.hit_cam_lerp_until = {}
+					end
+					self.hit_cam_lerp_until[SURGE_HIT_CAM_IDS[hit_i]] = until_t
 				else
 					level.add_cam_effector(cam_path, SURGE_HIT_CAM_IDS[hit_i], false, "")
 				end
@@ -841,6 +885,7 @@ function CSurgeManager:update()
 			if (diff_sec >= self.quake_time) and not (self.second_message_given) then
 				xr_sound_cop.play_sound_looped(db.actor:id(), "surge_earthquake_sound_looped")
 				xr_sound_cop.set_volume_sound_looped(db.actor:id(), "surge_earthquake_sound_looped", SURGE_SOUND_VOL.quake)
+				level.remove_cam_effector(earthquake_cam_eff)
 				level.add_cam_effector_lerp("camera_effects\\earthquake.anm", earthquake_cam_eff, true)
 				self.quake_t0 = time_global() - math.max(0, diff_sec - self.quake_time) * 1000
 				self.second_message_given = true
@@ -852,6 +897,7 @@ function CSurgeManager:update()
 				if (diff_sec >= self.attack_start + self:get_attack_len()) then
 					self:start_surge_loop()
 				else
+					level.remove_pp_effector(surge_attack_pp_eff)
 					level.add_pp_effector("event\\surge_fade_attack.ppe", surge_attack_pp_eff, false)
 					level.set_pp_effector_factor(surge_attack_pp_eff, SURGE_ATTACK_MIN_FACTOR)
 					self.attack_pending = true
@@ -864,6 +910,7 @@ function CSurgeManager:update()
 			if (self.effector_set) and (diff_sec >= self.hit_times[SURGE_HIT_COUNT] + SURGE_RELEASE_DELAY) and not (self.release_started) then
 				self.release_started = true
 				level.remove_pp_effector(surge_loop_pp_eff)
+				level.remove_pp_effector(surge_release_pp_eff)
 				level.add_pp_effector("event\\surge_fade_release.ppe", surge_release_pp_eff, false)
 				dbg("loop -> release at diff=%d", diff_sec)
 			end
@@ -916,10 +963,7 @@ function CSurgeManager:start(manual)
 		return
 	end
 
-	level.remove_pp_effector(surge_attack_pp_eff)
-	level.remove_pp_effector(surge_loop_pp_eff)
-	self:remove_gain_pp_effectors()
-	level.remove_pp_effector(surge_release_pp_eff)
+	self:clear_effects()
 
 	if olr_sleep.check_actor_sleep() == true then
 		log1("---> surge: skipped while time forwarding!")
@@ -963,6 +1007,7 @@ function CSurgeManager:skip_surge()
 	self.fade_done = false
 	self.release_started = false
 	self.rumble_t0 = nil
+	self:clear_effects()
 	prev_sec = 0
 
 	-- Тут можно выдавать всякие таймеры и очки в статистику за скип выброса (выброса не было - мы его скипнули сном или анабиотиком)
@@ -999,16 +1044,13 @@ function CSurgeManager:end_surge(manual)
 		xr_sound_cop.stop_sound_looped(db.actor:id(), "surge_earthquake_sound_looped")
 	end
 	xr_sound_cop.set_sound_play(db.actor:id(), "surge_end_sound", SURGE_SOUND_VOL.finish)
-	level.remove_pp_effector(surge_attack_pp_eff)
-	level.remove_pp_effector(surge_loop_pp_eff)
-	self:remove_gain_pp_effectors()
-	if (not self.release_started) and (not level.is_pp_effector_active(surge_release_pp_eff)) then
+	self:clear_effects()
+	if (not self.release_started) then
 		level.add_pp_effector("event\\surge_fade_release.ppe", surge_release_pp_eff, false)
 		dbg("release added at surge end (was not started)")
 	else
 		dbg("release already handled earlier, no re-add at surge end")
 	end
-	level.remove_cam_effector(earthquake_cam_eff)
 
 	if (manual or self.time_forwarded) then
 		level.stop_weather_fx()
@@ -1123,6 +1165,8 @@ end
 -- Общий выход "вырубило": гасим UI, камера-сцена, тёмное затухание (колбэки вернут управление)
 function CSurgeManager:knock_out()
 	xr_effects.disable_ui(db.actor, nil)
+	level.remove_cam_effector(sleep_cam_eff)
+	level.remove_pp_effector(sleep_fade_pp_eff)
 	level.add_cam_effector("camera_effects\\surge_02.anm", sleep_cam_eff, false, "surge_manager.surge_callback")
 	level.add_pp_effector("event\\deprecated\\surge_fade.ppe", sleep_fade_pp_eff, false)
 end
@@ -1142,6 +1186,7 @@ function CSurgeManager:kill_all_unhided()
 end
 
 function surge_callback()
+	level.remove_cam_effector(sleep_cam_eff)
 	level.add_cam_effector("camera_effects\\surge_01.anm", sleep_cam_eff, false, "surge_manager.surge_callback2")
 end
 

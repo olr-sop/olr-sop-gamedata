@@ -167,6 +167,9 @@ function actor_net_spawn()
 		log1("!create new actor pstor!")
     	db.storage[db.actor:id()].pstor = {}
   	end
+	if olr_timers and olr_timers.reload then olr_timers.reload() end
+	if amk_offline_alife and amk_offline_alife.reset_offline_pass then amk_offline_alife.reset_offline_pass() end
+	if news_main and news_main.reset_death_queue then news_main.reset_death_queue() end
 end
 
 function warning_sms()
@@ -182,7 +185,8 @@ function change_level()
 	end
 	olr_anoms_spawn.on_spawn()
 	olr_monsters_sim.sim_location_traveling()
-	zombie_fake_death() -- Укладываем зомбу в фейк смерть чтоб вставали при приближении к актору
+	-- zombie_fake_death() moved to per-zombie net_spawn hook
+	-- Укладываем зомбу в фейк смерть чтоб вставали при приближении к актору
 	--olr_ai_follower_agree.naparnik_teleport()
 	xvars.bar_base_shot = 0 
 	xvars.dolg_base_shot = 0
@@ -201,50 +205,38 @@ end
 -- На данный момент крайне не оптимально
 -- Но и по db.storage не запилить, либо надо сделать это позже, например на первом апдейте актора
 -- Нужно думать
-function zombie_fake_death()
+local zombie_fake_death_exclude = {
+	["korpus"] = true,
+	["korpus_strong"] = true,
+	["korpus_gas"] = true,
+	["zombie_plague"] = true,
+}
 
-	local exclude_sections = {
-		["korpus"] = true,
-		["korpus_strong"] = true,
-		["korpus_gas"] = true,
-		["zombie_plague"] = true,
-	}
+-- OLR: apply fake-death only to the zombie that just came online.
+-- Called from bind_monster.net_spawn with self.object (game object).
+-- The old global 1..65534 scan on every level change was removed.
+function apply_zombie_fake_death(zombie)
+	if zombie_fake_death_exclude[zombie:section()] then return end
+	if not zombie:alive() then return end
 
-	for i = 1, 65534 do -- пока что придётся обходить все объекты
-		local zombie = alife():object(i) -- и получать его вот так
-		if zombie and (zombie:clsid() == clsid.zombie or zombie:clsid() == clsid.zombie_s) and not exclude_sections[zombie:section_name()] and zombie:alive() and zombie.alive then -- проверяем что зомбу
-			local pk = get_netpk(zombie, 1) -- получаем нет-пакет
-			if pk:isOk() then
-				local data = pk:get()
-				local cd = data.custom_data:getTable() -- получаем кастом дату
+	local pk = get_netpk(zombie, 1)
+	if not pk or not pk:isOk() then return end
+	local data = pk:get()
+	local cd = data.custom_data:getTable()
+	if not cd then return end
 
-				--log1("### [INFO] zombie_fake_death получили нет-пакет")
-				--log1("### [INFO] zombie_fake_death данные из кастом даты:")
-				--log1(table_to_string(cd))
-				
-				-- проверка на logic и cfg внутри
-				local has_cfg = cd.logic and cd.logic.cfg ~= nil
-				-- проверка на spawner и cond внутри
-				local has_spawner = cd.spawner and cd.spawner.cond ~= nil
-				
-				-- условие выполнится только при условии что у нас нет ни logic ни spawner в кастом дате
-				if not (has_cfg or has_spawner) and math.random() > 0.5 then -- Тут будет как и у декса с шансом 0.5
-					if not cd.logic then cd.logic = {} end
-					cd.logic.active = "mob_fake_death"
+	-- A real logic/spawner config wins; do not overwrite it.
+	if cd.logic and cd.logic.cfg ~= nil then return end
+	if cd.spawner and cd.spawner.cond ~= nil then return end
+	if cd.logic and cd.logic.active then return end
 
-					if not cd.mob_fake_death then cd.mob_fake_death = {} end
-					cd.mob_fake_death.on_actor_dist_le = "10 | nil"
-				end					
-				
-				data.custom_data:set(cd) -- заполняем таблицу с кастом датой
-				pk:set(data) -- записываем её обратно в зомбу		
-
-				--local cd_after = data.custom_data:getTable()
-				--log1("### [INFO] zombie_fake_death проверяем что там по итогу")
-				--log1("### [INFO] full custom_data table:")
-				--log1(table_to_string(cd_after))
-			end
-		end
+	if math.random() > 0.5 then
+		if not cd.logic then cd.logic = {} end
+		cd.logic.active = "mob_fake_death"
+		if not cd.mob_fake_death then cd.mob_fake_death = {} end
+		cd.mob_fake_death.on_actor_dist_le = "10 | nil"
+		data.custom_data:set(cd)
+		pk:set(data)
 	end
 end
 
@@ -344,18 +336,11 @@ function start_game_vars()
 	xvars.npc_jobs_foractor_status = {} 	-- Таблица заданий НПС для актора
 	xvars.npc_jobs_foractor_target = {} 	-- Таблица заданий НПС для актора
 	xvars.npcs_tasks_rndway = {} 	-- Таблица рандомных путей НПС
-	xvars.rand_shit_timer_cnt = 0   -- колво рандомного хлама по таймеру
 	xvars.npc_del_afterblow = {}	-- Таблица НПС трупов что удаляем после выброса
-	xvars.actor_pda_trade  = {}      -- кого позвали по ПДА торговать
 	
 	xvars.blowout_timer = 17280		-- через сколько стартует первый выброс
-	xvars.blowout_state = 0			-- нынешний стейт (0 == BLOWOUT_STATES.NONE)
 	
 	xvars.cash_need_summa_has = {}	-- Таблица НПС идущих с баблом из зоны
-	xvars.pos_x = 0  -- Позиция актора для дропа переполненого инв
-	xvars.pos_y = 0
-	xvars.pos_z = 0
-	xvars.item_drop_inv  = {}      -- для дропа переполненого инв
 	xvars.npcs_tasks_revenge_targets = {} -- Таблица целей мести (киллер, цель)
 	xvars.goodcondweaps  = {}      -- Реестр оружия с уменьшенным износом
 
@@ -363,7 +348,6 @@ function start_game_vars()
 	xvars.npc_kileed_by_actor = {}      -- Реестр для НПС которых потушил ГГ
 	xvars.npc_seeing_news = {}      -- Реестр новостей для НПС
 	xvars.dead_in_offline = {}      -- Сталкеры и мутанты умершие в симуляции
-	xvars.rats_count = 0		-- Колво заспавненных крыс в КП
 	xvars.npc_actor_use = {}	-- Таблица НПС которых юзал актор
 	xvars.npc_ofl_trade_yan = {}	-- Таблица НПС идущих на торговлю в офлайне на Янтарь
 	xvars.npc_ofl_trade = {}	-- Таблица НПС идущих на торговлю в оффлайне в Бар
@@ -391,7 +375,6 @@ function start_game_vars()
 	xvars.temperatura_actor = 36.6 -- Температура ГГ
 	xvars.drinked_vodkas = 0 	-- Сколько выпил водки
 
-	xvars.npcs_talk_targets = "" 	-- Симуляционые разговоры
 	xvars.rnd_anoms_count = 1 	-- Сколько рандомных аномалий заспавнено
 	xvars.quests_started = 0 	-- Квестов взято
 
@@ -425,7 +408,6 @@ function start_game_vars()
 	xvars.doc_message_text_m_str = ""
 	xvars.doc_message_text_m_from = ""
 	
-	xvars.blow_cur_weather = "" -- Погода после выброса
 	
 	--------------------------------
 	-- Хранилище таймеров
@@ -468,7 +450,6 @@ function start_game_vars()
 	--------------------------------
 	-- Для одной фичи в будущем
 	--------------------------------
-	xvars.buffered_messages = {} -- буфферная таблица для типсов (заготовка)
 	--------------------------------
 
 	olr.spawn_on_obj("wpn_binoc", "lvl1_escape_physic_object_0040")
@@ -688,23 +669,15 @@ function check_memory()
     if device().precache_frame > 1 then
         return
     end
-    
-    local MEMORY_WARNING_KB = 50000  -- 50 MB (но в KB)
-    local MEMORY_CRITICAL_KB = 60000 -- 60 MB (но в KB)
-    
+
+    local MEMORY_CRITICAL_KB = 60000 -- 60 MB in KB
+
     local memuse_kb = collectgarbage("count")
-    --log1(string.format("~ [WARN] LUA MEMORY USAGE: [%d KB] (%.2f MB)", memuse_kb, memuse_kb / 1024))
-    
-    if memuse_kb > MEMORY_WARNING_KB then
-        -- Выполняем полный цикл сборки мусора
-        collectgarbage("collect")
-        memuse_kb = collectgarbage("count")
-        
-        if memuse_kb > MEMORY_CRITICAL_KB then
-            local memuse_mb = memuse_kb / 1024
-            log1(string.format("~ [WARN] POSSIBLE MEMORY LEAK! MEMORY USAGE: [%.2f MB]", memuse_mb))
-            --news_manager.send_tip(db.actor, "AHTUNG MEMORY LEAK!!! "..string.format("%.2f", memuse_mb).." MB", nil, "sos", 10000)
-        end
+    -- Full collect used to run here every 25 s and caused a spike.
+    -- LuaJIT collects garbage itself; count is diagnostic only.
+    if memuse_kb > MEMORY_CRITICAL_KB then
+        local memuse_mb = memuse_kb / 1024
+        log1(string.format("~ [WARN] POSSIBLE MEMORY LEAK! MEMORY USAGE: [%.2f MB]", memuse_mb))
     end
 end
 
@@ -1408,87 +1381,20 @@ function del_noparent_weapons()
 	end
 end
 
+-- Disabled: the old body walked alife ids 1..65534 on every random trigger
+-- (1 in 11 every 25 s) and caused a ~33 ms spike in the 50x50 test.
+-- To re-enable it without the scan:
+--   1) xvars.olr already contains only the cars the actor has entered or
+--      reloaded (bind_car writes xvars.olr[id]); iterate pairs(xvars.olr)
+--      instead of the whole id space;
+--   2) resolve each key with alife():object(id), keep only clsid.car_s and
+--      pick a random car from that small list;
+--   3) keep the existing bar-protect, stealer and journal logic unchanged;
+--   4) do not cache the list between calls: bind_car adds cars at runtime.
 function gta_actor_car()
-	--log1("!!!TRy GTA CAR")
-	local gta_car = nil
-	
-	local montabl = {
-		[clsid.car_s] = true
-	}
-
-	local tabcars = {}
-	local sim = alife()
-	for id = 1, 65534 do
-		local kill = sim:object(id)
-		if kill and montabl[kill:clsid()] then
-			if xvars.olr[kill.id] then
-				table.insert(tabcars, kill)
-				--log1("sasa")
-			end
-		end
-	end
-
-	if table.getn(tabcars) == 0 then
-		--log1("gta cars - has no cars in table")
-		return
-	end
-
-	local gta_car = tabcars[math.random(#tabcars)]
-
-	if gta_car.level_name ~= level.name() then
-		local stealer = news_main.get_nearest_stalker(gta_car.level_name, gta_car.position, 150, 0)
-		if stealer then
-			if has_alife_info("bar_car_protect_has") and gta_car.position:distance_to_xz(vector():set(-88, -93, -287)) < 120 and gta_car.level_name == "l05_bar" then
-				--log1("CAR IS UNDER BAR BROTECT")
-				return
-			end
-
-			--log1("stealer is - "..stealer:name().."")
-
-			local rontabl = {
-				[clsid.respawn] = true
-			}
-
-			local tab = {}
-			local sim = alife()
-			for id = 1, 65534 do
-				local obj = sim:object(id)
-				if obj then
-					if rontabl[obj:clsid()] then
-						table.insert(tab, obj)
-					end
-				end
-			end
-			local rand_obj = tab[math.random(#tab)]
-			if rand_obj and rand_obj.id then
-				local seer = news_main.get_nearest_stalker(gta_car.level_name, gta_car.position, 70, 0)
-				if seer then
-					seer_name = news_main.get_npc_name(seer)
-					if seer_name then
-						local pos = news_main.get_point_description(alife():level_name(game_graph():vertex(gta_car.m_game_vertex_id):level_id()), vector():set(gta_car.position.x, gta_car.position.y, gta_car.position.z))
-						local text_phrase = {
-							game.translate_string("st_olr_grand_theft_auto_1"),
-							game.translate_string("st_olr_grand_theft_auto_2"),
-							game.translate_string("st_olr_grand_theft_auto_3"),
-							game.translate_string("st_olr_grand_theft_auto_4"),
-							game.translate_string("st_olr_grand_theft_auto_5")
-						}
-						local txt = text_phrase[math.random(#text_phrase)]
-						local full_text = txt .. " " .. pos .. " "
-						news_manager.send_tip(db.actor, full_text, 20, "news", 29000, nil, nil, true, seer_name)
-						--olr_timers.st_timer("gta_theft_sms", 300, "nick.gta_theft_sms("..tostring(full_text)..")")
-					end
-				end
-
-				alife():teleport_object(gta_car.id, rand_obj.m_game_vertex_id, rand_obj.m_level_vertex_id, rand_obj.position)
-				--olr.add_spot_on_map( gta_car.id,"controller_spotmap",gta_car:name() )
-				--log1(" steal actor car NOW from "..gta_car.level_name.."	")
-			end
-		end
-	end
+	return
 end
 
----------------------------------------------------ХЛАМ---------------------------------------------------------------------
 function val_suicide_stalker_found(stalker, player)
 	db.actor:set_task_state(task.completed, "val_suicide_find_lost_stalker", 0)
 end

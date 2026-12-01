@@ -1,448 +1,405 @@
---------------------------------------------------------------------------------------
---------------------------------------------------------------------------------------
--- name: olr_timers.script
--- desc: Скрипт таймеров реального и игрового времени для отложенного выполнения функции
--- author: AMK Team, hi_flyer, NLC, theysani
--- date: 17.12.2025
--- last edit: 17.12.2025
---------------------------------------------------------------------------------------
---------------------------------------------------------------------------------------
+----------------------------------------------------------------------
+-- olr_timers.script
+-- Game-time and real-time timers.
+--
+-- Storage format is unchanged:
+--   xvars.olr["gt_name_<i>"], ["gt_time_<i>"], ["gt_action_<i>"]
+--   xvars.olr["rt_name_<i>"], ["rt_time_<i>"], ["rt_action_<i>"]
+--   xvars.game_timers_count / started / done
+--   xvars.real_timers_count / started / done
+--
+-- Runtime layout:
+--   state[kind].slots[id]  = { id, name, action, trigger }
+--   state[kind].active     = sorted by trigger
+--   state[kind].free       = stack of free ids
+--   state[kind].keys[id]   = cached xvars key strings
+--   state[kind].next_due   = active[1].trigger or math.huge
+--
+-- Active timers are normally around 5-30. A sorted array is cheaper
+-- and simpler than a heap at this size, and it keeps chronological
+-- execution order. call reload() after a save is loaded.
+----------------------------------------------------------------------
 
--- Настройка из конфига
 local debug_who_called = utils.cfg_get_bool(ini_sys, "olr_timers_settings", "use_depricated_debug", nil, false, false)
 
--- Счетчики для игровых таймеров
 if not xvars.game_timers_count then xvars.game_timers_count = 0 end
 if not xvars.game_timers_started then xvars.game_timers_started = 0 end
 if not xvars.game_timers_done then xvars.game_timers_done = 0 end
-
--- Счетчики для реальных таймеров
 if not xvars.real_timers_count then xvars.real_timers_count = 0 end
 if not xvars.real_timers_started then xvars.real_timers_started = 0 end
 if not xvars.real_timers_done then xvars.real_timers_done = 0 end
 
--- Переменные для работы с игровым временем
 local time_factor = ini_sys:r_float("alife", "time_factor")
-
--- Вспомогательные переменные для обновления
-local tUpd = 0
-local tUpdTime = 1000 -- проверка каждую реальную секунду
 local debug_msg = false
+local tUpd = 0
+local tUpdTime = 1000
+local MAX_DUE_PER_TICK = 32
 
--- Старт таймера на игровом времени
-function st_timer_game(name, delay, action)
-	if not delay then
-		return false
+local state = {
+	gt = {
+		slots = {}, active = {}, free = {}, keys = {},
+		prefix = "gt",
+		count_key = "game_timers_count",
+		started_key = "game_timers_started",
+		done_key = "game_timers_done",
+		next_due = math.huge,
+	},
+	rt = {
+		slots = {}, active = {}, free = {}, keys = {},
+		prefix = "rt",
+		count_key = "real_timers_count",
+		started_key = "real_timers_started",
+		done_key = "real_timers_done",
+		next_due = math.huge,
+	},
+}
+local loaded = false
+
+local function keys(kind, id)
+	local st = state[kind]
+	local k = st.keys[id]
+	if not k then
+		local p = st.prefix
+		k = {
+			name = p .. "_name_" .. id,
+			time = p .. "_time_" .. id,
+			action = p .. "_action_" .. id,
+		}
+		st.keys[id] = k
 	end
-	if not action then
-		action = ""
+	return k
+end
+
+local function insert_active(kind, slot)
+	local st = state[kind]
+	local list = st.active
+	local pos = #list + 1
+	for i = #list, 1, -1 do
+		if list[i].trigger <= slot.trigger then break end
+		pos = i
 	end
-	
-	if xvars.game_timers_count <= 0 then
-		xvars.game_timers_count = 0
+	table.insert(list, pos, slot)
+	st.next_due = list[1].trigger
+end
+
+local function remove_active(kind, id)
+	local st = state[kind]
+	local list = st.active
+	for i = 1, #list do
+		if list[i].id == id then
+			table.remove(list, i)
+			break
+		end
 	end
-	
-	xvars.game_timers_count = xvars.game_timers_count + 1
-	
-	if debug_msg then 
-		log1("! game timer start - "..xvars.game_timers_count.." ["..name.."] delay: "..delay.."s")
+	st.next_due = list[1] and list[1].trigger or math.huge
+end
+
+local function rebuild()
+	for _, kind in ipairs({"gt", "rt"}) do
+		local st = state[kind]
+		st.slots, st.active, st.free, st.keys = {}, {}, {}, {}
+		local count = xvars[st.count_key] or 0
+		for id = 1, count do
+			local k = keys(kind, id)
+			local name = load_xvars(k.name, nil)
+			if name then
+				local trigger = load_xvars(k.time, 0)
+				if trigger > 0 then
+					local slot = {
+						id = id,
+						name = name,
+						action = load_xvars(k.action, ""),
+						trigger = trigger,
+					}
+					st.slots[id] = slot
+					insert_active(kind, slot)
+				else
+					table.insert(st.free, id)
+				end
+			else
+				table.insert(st.free, id)
+			end
+		end
+		st.next_due = st.active[1] and st.active[1].trigger or math.huge
 	end
-	
-	-- Получаем текущее игровое время в секундах
-	local current_game_time = game.time_sec()
-	
-	-- Рассчитываем время срабатывания (delay в секундах игрового времени)
-	local trigger_time = current_game_time + delay
-	
-	-- Сохраняем данные таймера с префиксом "gt" (game timer)
-	save_xvars("gt_name_"..xvars.game_timers_count, name)			-- имя таймера
-	save_xvars("gt_time_"..xvars.game_timers_count, trigger_time)	-- время срабатывания (игровое)
-	save_xvars("gt_action_"..xvars.game_timers_count, action)		-- действие
-	
-	xvars.game_timers_started = xvars.game_timers_started + 1
-	
+	loaded = true
+end
+
+local function ensure_loaded()
+	if not loaded then rebuild() end
+end
+
+function reload()
+	loaded = false
+	rebuild()
+end
+
+local function start(kind, name, delay, action)
+	ensure_loaded()
+	if not delay then return false end
+	action = action or ""
+
+	local st = state[kind]
+	local id
+	local n = #st.free
+	if n > 0 then
+		id = st.free[n]
+		st.free[n] = nil
+	else
+		id = (xvars[st.count_key] or 0) + 1
+		xvars[st.count_key] = id
+	end
+
+	local now = game.time_sec()
+	local trigger = (kind == "gt") and (now + delay)
+	                                   or (now + delay * time_factor)
+	local slot = {id = id, name = name, action = action, trigger = trigger}
+	st.slots[id] = slot
+	insert_active(kind, slot)
+
+	local k = keys(kind, id)
+	save_xvars(k.name, name)
+	save_xvars(k.time, trigger)
+	save_xvars(k.action, action)
+	xvars[st.started_key] = (xvars[st.started_key] or 0) + 1
 	return true
 end
 
--- Старт таймера в реальном времени
-function st_timer_real(name, delay, action)
-	if not delay then
-		return false
-	end
-	if not action then
-		action = ""
-	end
-	
-	if xvars.real_timers_count <= 0 then
-		xvars.real_timers_count = 0
-	end
-	
-	xvars.real_timers_count = xvars.real_timers_count + 1
-	
-	if debug_msg then 
-		log1("! real timer start - "..xvars.real_timers_count.." ["..name.."] delay: "..delay.."s")
-	end
-	
-	local time = game.time_sec()
-	local trigger_time = time + delay * time_factor
-	
-	-- Сохраняем данные таймера с префиксом "rt" (real timer)
-	save_xvars("rt_name_"..xvars.real_timers_count, name)
-	save_xvars("rt_time_"..xvars.real_timers_count, trigger_time)
-	save_xvars("rt_action_"..xvars.real_timers_count, action)
-	
-	xvars.real_timers_started = xvars.real_timers_started + 1
-	
-	return true
+local function drop_slot(kind, id)
+	local st = state[kind]
+	if not st.slots[id] then return end
+	st.slots[id] = nil
+	remove_active(kind, id)
+
+	local k = keys(kind, id)
+	del_xvars(k.name)
+	del_xvars(k.time)
+	del_xvars(k.action)
+	table.insert(st.free, id)
+	xvars[st.done_key] = (xvars[st.done_key] or 0) + 1
 end
 
--- Функция обновления таймеров
+function execute_game_timer_action(idx, name, action)
+	if debug_msg then
+		log1("# Executing game timer [" .. tostring(name) .. "], idx=" .. idx)
+	end
+	if action and action ~= "" then
+		tracy.ZoneBeginN("timer.compile")
+		local func = loadstring(action)
+		tracy.ZoneEnd()
+		if func then
+			tracy.ZoneBeginN("timer.pcall")
+			local success, error_msg = pcall(func)
+			tracy.ZoneEnd()
+			if not success then
+				log1("! [ERROR][olr_timers] Game Timer [" .. tostring(name) .. "] idx=" .. idx .. " error: " .. tostring(error_msg))
+				log1("! [ERROR][olr_timers] Action was: " .. tostring(action))
+			end
+		end
+	end
+	drop_slot("gt", idx)
+	if debug_msg then
+		log1("# Game Timer [" .. tostring(name) .. "] executed, done: " .. tostring(xvars.game_timers_done) .. "/" .. tostring(xvars.game_timers_count))
+	end
+end
+
+function execute_real_timer_action(idx, name, action)
+	if debug_msg then
+		log1("# Executing real timer [" .. tostring(name) .. "], idx=" .. idx)
+	end
+	if action and action ~= "" then
+		tracy.ZoneBeginN("timer.compile")
+		local func = loadstring(action)
+		tracy.ZoneEnd()
+		if func then
+			tracy.ZoneBeginN("timer.pcall")
+			local success, error_msg = pcall(func)
+			tracy.ZoneEnd()
+			if not success then
+				log1("! [ERROR][olr_timers] Real Timer [" .. tostring(name) .. "] idx=" .. idx .. " error: " .. tostring(error_msg))
+				log1("! [ERROR][olr_timers] Action was: " .. tostring(action))
+			end
+		end
+	end
+	drop_slot("rt", idx)
+	if debug_msg then
+		log1("# Real Timer [" .. tostring(name) .. "] executed, done: " .. tostring(xvars.real_timers_done) .. "/" .. tostring(xvars.real_timers_count))
+	end
+end
+
+local function check(kind)
+	ensure_loaded()
+	local st = state[kind]
+	local now = game.time_sec()
+	if now < st.next_due then return end
+
+	local due = {}
+	local list = st.active
+	for i = 1, #list do
+		local s = list[i]
+		if s.trigger > now or #due >= MAX_DUE_PER_TICK then break end
+		due[#due + 1] = s.id
+	end
+
+	for i = 1, #due do
+		local id = due[i]
+		local s = st.slots[id]
+		if s and s.trigger <= now then
+			if kind == "gt" then
+				execute_game_timer_action(id, s.name, s.action)
+			else
+				execute_real_timer_action(id, s.name, s.action)
+			end
+		end
+	end
+	st.next_due = st.active[1] and st.active[1].trigger or math.huge
+end
+
 function upd_timers()
 	if not level.present() then return end
-	
 	local current_time = time_global()
-	
-	-- Проверяем таймеры каждую секунду реального времени
 	if current_time > tUpd then
 		tUpd = current_time + tUpdTime
-		
-		-- Проверяем игровые таймеры
 		check_game_timers()
-		
-		-- Проверяем реальные таймеры
 		check_real_timers()
 	end
 end
 
--- Проверка игровых таймеров
 function check_game_timers()
-	if xvars.game_timers_count <= 0 then return end
-	
-	local current_game_time = game.time_sec()
-	
-	for i = 1, xvars.game_timers_count do
-		local timer_name = load_xvars("gt_name_"..i, nil)
-		if timer_name then
-			local trigger_time = load_xvars("gt_time_"..i, 0)
-			
-			if debug_msg and trigger_time > 0 then
-				log1(string.format("! Game Timer %d [%s]: trigger=%d, current=%d, remaining=%ds", 
-					i, timer_name, trigger_time, current_game_time, trigger_time - current_game_time))
-			end
-			
-			if trigger_time > 0 and current_game_time >= trigger_time then
-				local action = load_xvars("gt_action_"..i, "")
-				execute_game_timer_action(i, timer_name, action)
-			end
-		end
-	end
+	check("gt")
 end
 
--- Проверка реальных таймеров
 function check_real_timers()
-	if xvars.real_timers_count <= 0 then return end
-	
-	local real_current_time = game.time_sec()
-	
-	for i = 1, xvars.real_timers_count do
-		local timer_name = load_xvars("rt_name_"..i, nil)
-		if timer_name then
-			local trigger_time = load_xvars("rt_time_"..i, 0)
-			
-			if debug_msg and trigger_time > 0 then
-				log1(string.format("! Real Timer %d [%s]: trigger=%d, current=%d, remaining=%ds", 
-					i, timer_name, trigger_time, real_current_time, trigger_time - real_current_time))
-			end
-			
-			if trigger_time > 0 and real_current_time >= trigger_time then
-				local action = load_xvars("rt_action_"..i, "")
-				execute_real_timer_action(i, timer_name, action)
-			end
-		end
-	end
+	check("rt")
 end
 
--- Выполнение действия игрового таймера
-function execute_game_timer_action(idx, name, action)
-	if debug_msg then
-		log1("! Executing game timer ["..name.."], idx="..idx)
-	end
-
-	-- Выполняем действие
-	if action and action ~= "" then
-		local func = loadstring(action)
-		if func then
-			local success, error_msg = pcall(func)
-			if not success then
-				--log1("! [ERROR][olr_timers] Game Timer error: "..tostring(error_msg))
-				log1("! [ERROR][olr_timers] Game Timer ["..name.."] idx="..idx.." error: "..tostring(error_msg))
-				log1("! [ERROR][olr_timers] Action was: "..tostring(action))				
-			end
-		end
-	end
-	
-	-- Удаляем таймер
-	del_xvars("gt_name_"..idx)
-	del_xvars("gt_time_"..idx)
-	del_xvars("gt_action_"..idx)
-	
-	xvars.game_timers_done = xvars.game_timers_done + 1
-	
-	if debug_msg then
-		log1("! Game Timer ["..name.."] executed, done: "..xvars.game_timers_done.."/"..xvars.game_timers_count)
-	end
+function st_timer_game(name, delay, action)
+	return start("gt", name, delay, action)
 end
 
--- Выполнение действия реального таймера
-function execute_real_timer_action(idx, name, action)
-	if debug_msg then
-		log1("! Executing real timer ["..name.."], idx="..idx)
-	end
-
-	-- Выполняем действие
-	if action and action ~= "" then
-		local func = loadstring(action)
-		if func then
-			local success, error_msg = pcall(func)
-			if not success then
-				--log1("! [ERROR][olr_timers] Real Timer error: "..tostring(error_msg))
-				log1("! [ERROR][olr_timers] Real Timer ["..name.."] idx="..idx.." error: "..tostring(error_msg))
-				log1("! [ERROR][olr_timers] Action was: "..tostring(action))
-			end
-		end
-	end
-	
-	-- Удаляем таймер
-	del_xvars("rt_name_"..idx)
-	del_xvars("rt_time_"..idx)
-	del_xvars("rt_action_"..idx)
-	
-	xvars.real_timers_done = xvars.real_timers_done + 1
-	
-	if debug_msg then
-		log1("! Real Timer ["..name.."] executed, done: "..xvars.real_timers_done.."/"..xvars.real_timers_count)
-	end
+function st_timer_real(name, delay, action)
+	return start("rt", name, delay, action)
 end
 
--- Проверка существования игрового таймера
-function has_game_timer(name)
-	if not xvars or not xvars.game_timers_count then
-		return false
-	end
-	
-	for i = 1, xvars.game_timers_count do
-		local timer_name = load_xvars("gt_name_"..i, nil)
-		if timer_name and timer_name == name then
-			if debug_msg then
-				log1("! Game timer found: "..name)
-			end
-			return true
-		end
-	end
-	
-	return false
-end
-
--- Проверка существования реального таймера
-function has_real_timer(name)
-	if not xvars or not xvars.real_timers_count then
-		return false
-	end
-	
-	for i = 1, xvars.real_timers_count do
-		local timer_name = load_xvars("rt_name_"..i, nil)
-		if timer_name and timer_name == name then
-			if debug_msg then
-				log1("! Real timer found: "..name)
-			end
-			return true
-		end
-	end
-	
-	return false
-end
-
--- Проверка существования таймера любого типа (для обратной совместимости)
-function has_timer(name)
-	return has_game_timer(name) or has_real_timer(name)
-end
-
--- Удаление игрового таймера
-function del_game_timer(name)
-	if not xvars or not xvars.game_timers_count then
-		return
-	end
-	
-	for i = 1, xvars.game_timers_count do
-		local timer_name = load_xvars("gt_name_"..i, nil)
-		if timer_name and timer_name == name then
-			if debug_msg then
-				log1("! Deleting game timer: "..name)
-			end
-			
-			del_xvars("gt_name_"..i)
-			del_xvars("gt_time_"..i)
-			del_xvars("gt_action_"..i)
-			
-			xvars.game_timers_done = xvars.game_timers_done + 1
-		end
-	end
-end
-
--- Удаление реального таймера
-function del_real_timer(name)
-	if not xvars or not xvars.real_timers_count then
-		return
-	end
-	
-	for i = 1, xvars.real_timers_count do
-		local timer_name = load_xvars("rt_name_"..i, nil)
-		if timer_name and timer_name == name then
-			if debug_msg then
-				log1("! Deleting real timer: "..name)
-			end
-			
-			del_xvars("rt_name_"..i)
-			del_xvars("rt_time_"..i)
-			del_xvars("rt_action_"..i)
-			
-			xvars.real_timers_done = xvars.real_timers_done + 1
-		end
-	end
-end
-
--- Удаление таймера любого типа (для обратной совместимости)
-function del_timer(name)
-	del_game_timer(name)
-	del_real_timer(name)
-end
-
--- Получение оставшегося времени игрового таймера (в секундах)
-function get_game_timer_remaining(name)
-	if not xvars or not xvars.game_timers_count then
-		return -1
-	end
-	
-	for i = 1, xvars.game_timers_count do
-		local timer_name = load_xvars("gt_name_"..i, nil)
-		if timer_name and timer_name == name then
-			local trigger_time = load_xvars("gt_time_"..i, 0)
-			local current_game_time = game.time_sec()
-			
-			if trigger_time > current_game_time then
-				return (trigger_time - current_game_time)
-			else
-				return 0 -- Таймер уже сработал
-			end
-		end
-	end
-	
-	return -1 -- Таймер не найден
-end
-
--- Получение оставшегося времени реального таймера (в секундах)
-function get_real_timer_remaining(name)
-	if not xvars or not xvars.real_timers_count then
-		return -1
-	end
-	
-	for i = 1, xvars.real_timers_count do
-		local timer_name = load_xvars("rt_name_"..i, nil)
-		if timer_name and timer_name == name then
-			local trigger_time = load_xvars("rt_time_"..i, 0)
-			local current_time = game.time_sec()
-			
-			if trigger_time > current_time then
-				return (trigger_time - current_time) / time_factor
-			else
-				return 0 -- Таймер уже сработал
-			end
-		end
-	end
-	
-	return -1 -- Таймер не найден
-end
-
--- Получение статистики таймеров
-function get_timers_stat()
-	return {
-		game_timers = {
-			total = xvars.game_timers_count or 0,
-			started = xvars.game_timers_started or 0,
-			done = xvars.game_timers_done or 0,
-			active = (xvars.game_timers_count or 0) - (xvars.game_timers_done or 0)
-		},
-		real_timers = {
-			total = xvars.real_timers_count or 0,
-			started = xvars.real_timers_started or 0,
-			done = xvars.real_timers_done or 0,
-			active = (xvars.real_timers_count or 0) - (xvars.real_timers_done or 0)
-		}
-	}
-end
-
--- Дамп активных таймеров в лог
-function dump_active_timers()
-	local game_seconds = game.time_sec()
-	local real_time = game.time_sec()
-	
-	log1("=== ACTIVE TIMERS DUMP ===")
-	log1("Current game time: "..game_seconds.." seconds")
-	log1("Current real time: "..real_time.." s")
-	
-	-- Дамп игровых таймеров
-	log1("\nGAME TIMERS:")
-	log1("Count: "..xvars.game_timers_count..", Started: "..xvars.game_timers_started..", Done: "..xvars.game_timers_done)
-	
-	for i = 1, xvars.game_timers_count do
-		local timer_name = load_xvars("gt_name_"..i, nil)
-		if timer_name then
-			local trigger_time = load_xvars("gt_time_"..i, 0)
-			local current_game_time = game.time_sec()
-			local remaining = 0
-			
-			if trigger_time > current_game_time then
-				remaining = (trigger_time - current_game_time)
-			end
-			
-			log1(string.format("  [%d] %s - trigger in %ds (%.1fs remaining)", 
-				i, timer_name, trigger_time, remaining))
-		end
-	end
-	
-	-- Дамп реальных таймеров
-	log1("\nREAL TIMERS:")
-	log1("Count: "..xvars.real_timers_count..", Started: "..xvars.real_timers_started..", Done: "..xvars.real_timers_done)
-	
-	for i = 1, xvars.real_timers_count do
-		local timer_name = load_xvars("rt_name_"..i, nil)
-		if timer_name then
-			local trigger_time = load_xvars("rt_time_"..i, 0)
-			local current_time = game.time_sec()
-			local remaining = 0
-			
-			if trigger_time > current_time then
-				remaining = (trigger_time - current_time) / time_factor
-			end
-			
-			log1(string.format("  [%d] %s - trigger at %ds (%.1fs real time remaining)", 
-				i, timer_name, trigger_time, remaining))
-		end
-	end
-	
-	log1("=== END DUMP ===")
-end
-
--- Функция для обратной совместимости (старые скрипты могут использовать st_timer)
 function st_timer(name, delay, action)
-	--log1("~~~ WARN: st_timer() is deprecated, use st_timer_real() for real time or st_timer_game() for game time")
-	
 	if debug_who_called then
 		local caller_info = debug.getinfo(2, "Sl")
 		local source = caller_info.source or "unknown"
 		local line = caller_info.currentline or "unknown"
 		log1("~~~ WARN: Called from: " .. source .. ":" .. tostring(line))
-	end	
-	
+	end
 	return st_timer_real(name, delay, action)
+end
+
+local function has(kind, name)
+	ensure_loaded()
+	local list = state[kind].active
+	for i = 1, #list do
+		if list[i].name == name then return true end
+	end
+	return false
+end
+
+function has_game_timer(name)
+	return has("gt", name)
+end
+
+function has_real_timer(name)
+	return has("rt", name)
+end
+
+function has_timer(name)
+	return has_game_timer(name) or has_real_timer(name)
+end
+
+local function del(kind, name)
+	ensure_loaded()
+	local st = state[kind]
+	for i = #st.active, 1, -1 do
+		local s = st.active[i]
+		if s.name == name then
+			drop_slot(kind, s.id)
+		end
+	end
+end
+
+function del_game_timer(name)
+	del("gt", name)
+end
+
+function del_real_timer(name)
+	del("rt", name)
+end
+
+function del_timer(name)
+	del_game_timer(name)
+	del_real_timer(name)
+end
+
+local function remaining(kind, name)
+	ensure_loaded()
+	local st = state[kind]
+	for i = 1, #st.active do
+		local s = st.active[i]
+		if s.name == name then
+			local d = s.trigger - game.time_sec()
+			if d > 0 then
+				return (kind == "rt") and (d / time_factor) or d
+			end
+			return 0
+		end
+	end
+	return -1
+end
+
+function get_game_timer_remaining(name)
+	return remaining("gt", name)
+end
+
+function get_real_timer_remaining(name)
+	return remaining("rt", name)
+end
+
+function get_timers_stat()
+	ensure_loaded()
+	return {
+		game_timers = {
+			total = xvars.game_timers_count or 0,
+			started = xvars.game_timers_started or 0,
+			done = xvars.game_timers_done or 0,
+			active = #state.gt.active,
+		},
+		real_timers = {
+			total = xvars.real_timers_count or 0,
+			started = xvars.real_timers_started or 0,
+			done = xvars.real_timers_done or 0,
+			active = #state.rt.active,
+		},
+	}
+end
+
+function dump_active_timers()
+	ensure_loaded()
+	local current = game.time_sec()
+	log1("=== ACTIVE TIMERS DUMP ===")
+	log1("Current game time: " .. tostring(current) .. " seconds")
+
+	log1("\nGAME TIMERS:")
+	log1("Count: " .. tostring(xvars.game_timers_count) .. ", Started: " .. tostring(xvars.game_timers_started) .. ", Done: " .. tostring(xvars.game_timers_done))
+	for i = 1, #state.gt.active do
+		local s = state.gt.active[i]
+		local left = s.trigger - current
+		if left < 0 then left = 0 end
+		log1(string.format("  [%d] %s - trigger in %ds (%.1fs remaining)", s.id, s.name, s.trigger, left))
+	end
+
+	log1("\nREAL TIMERS:")
+	log1("Count: " .. tostring(xvars.real_timers_count) .. ", Started: " .. tostring(xvars.real_timers_started) .. ", Done: " .. tostring(xvars.real_timers_done))
+	for i = 1, #state.rt.active do
+		local s = state.rt.active[i]
+		local left = (s.trigger - current) / time_factor
+		if left < 0 then left = 0 end
+		log1(string.format("  [%d] %s - trigger at %ds (%.1fs real time remaining)", s.id, s.name, s.trigger, left))
+	end
+	log1("=== END DUMP ===")
 end

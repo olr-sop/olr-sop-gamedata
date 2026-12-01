@@ -53,6 +53,11 @@ table_spawned = {}
 table_killed_by_actor = {}
 spammers = {}
 
+local death_queue = {}
+local death_queue_max = 256
+local death_queue_frames = 3
+local death_queue_tick = 0
+
 local fnames={
 "st_news_manager_main_fnames_1",
 "st_news_manager_main_fnames_2",
@@ -143,13 +148,26 @@ local snames={
 }
 
 
+local tr_cache = {}
+
+local function tr(key)
+	if key == nil then return "" end
+	local v = tr_cache[key]
+	if v == nil then
+		v = game.translate_string(key)
+		tr_cache[key] = v
+	end
+	return v
+end
+
+local npc_name_cache = {}
+
 function get_strings()
-	local name = game.translate_string(fnames[math.random(table.getn(fnames))])
-	local sname = game.translate_string(snames[math.random(table.getn(snames))])
+	local name = tr(fnames[math.random(#(fnames))])
+	local sname = tr(snames[math.random(#(snames))])
 	return name,sname
 end
 
--- Взвешенный рандом промежутка: bias > 1 смещает шансы к коротким значениям, 1 = обычный рандом
 function get_weighted_delay(min_v, max_v, bias)
 	if (max_v <= min_v) then return min_v end
 	local b = tonumber(bias) or delay_bias or 1
@@ -163,7 +181,19 @@ function get_weighted_delay(min_v, max_v, bias)
 end
 
 
+function cleanup_seeing_news()
+	if not xvars.npc_seeing_news then return end
+	local seen = xvars.npc_seeing_news(true)
+	if not seen then return end
+	for npc_name, npc_text in pairs(seen) do
+		if type(npc_text) == "string" and string.find(npc_text, "%$") then
+			xvars.npc_seeing_news[npc_name] = nil
+		end
+	end
+end
+
 function init()
+	cleanup_seeing_news()
 	if (bInit == false) then
 		news_data.Init()
 		time_factor = ini_sys:r_float("alife","time_factor")	    
@@ -194,62 +224,57 @@ function init_check_news_timer() -- Вызывается один раз
 end
 
 function on_spawn_group(community, level, position, count, o_type)
-	if (community and level and position and count and o_type and o_type > 0) then
-		local name, sname = news_main.get_strings()
-		local s_author = name.." "..sname
-		local m_str = ""
-		local author = get_nearest_stalker(level, position, dist_seen, 0)
-		if (author) then
-			s_author = get_npc_name(author)
-		else
-			return
+	if not (community and level and position and count and o_type and o_type > 0) then
+		return
+	end
+	local m_str = ""
+
+	if o_type == 2 then
+		local coeff = 0.0
+		local mon = community
+		if mon == "" then return end
+		if mon == "karlik" or mon == "flesh" or mon == "dog" or mon == "pseudodog" or mon == "rat" or mon == "boar" or mon == "zombie" then
+			coeff = 0.15
+		elseif mon == "bloodsucker" or mon == "controller" or mon == "burer" or mon == "giant" or mon == "fracture" or mon == "chimera" then
+			coeff = 0.45
 		end
-		-- o_type = 1 - НПС
-		-- o_type = 2 - монстры
-		if(o_type == 2) then
-			local coeff = 0.0
-			local mon = community
-			if (mon == "") then return end
-			if (mon == "karlik" or mon == "flesh" or mon == "dog" or mon == "pseudodog" or mon == "rat" or mon == "boar" or mon == "zombie") then
-				coeff = 0.15
-			elseif (mon == "bloodsucker" or mon == "controller" or mon == "burer" or mon == "giant" or mon == "fracture" or mon == "chimera") then
-				coeff = 0.45				
+		if math.random() < (prob + coeff) then
+			local author = get_nearest_stalker(level, position, dist_seen, 0)
+			if not author then return end
+			if count == 1 then
+				m_str = format_template_spawn(level, position, get_monster_name_by_string(mon, 4))
+			else
+				m_str = format_template_spawn_group(level, position, get_monster_name_by_string(mon, 6), count)
 			end
-			local rnds = math.random()
-			if (rnds < (prob + coeff)) then
-				if (count == 1) then
-					m_str = format_template_spawn(level, position, get_monster_name_by_string(mon, 4))
-				else
-					m_str = format_template_spawn_group(level, position, get_monster_name_by_string(mon, 6), count)
+			do_news(m_str, get_npc_name(author), math.random(timer_spawn, timer_spawn * 5), 15, "news", author.id)
+		end
+
+	elseif o_type == 1 then
+		if math.random() < prob then
+			local zz = community
+			local m_who = ""
+			if zz and news_data.community_name[zz] then
+				if zz == "actor" or zz == "stalker" or zz == "dolg" or zz == "freedom"
+				 or zz == "sky" or zz == "trader" or zz == "monolith" then
+					return
 				end
-				do_news(m_str, s_author, math.random(timer_spawn, timer_spawn*5), 15, "news", author.id)
+				if count == 1 then
+					m_who = tr(news_data.community_name[zz][3])
+				else
+					m_who = tr(news_data.community_name[zz][4])
+				end
+			else
+				printf("on_spawn_group - empty community_name for " .. tostring(zz))
 			end
-		elseif (o_type == 1) then
-			local rnds = math.random()
-			if (rnds < prob) then
-				local zz = community
-				local m_who = ""
-				if (zz and news_data.community_name[zz]) then
-					if (zz == "actor" or zz == "stalker" or zz == "dolg" or zz == "freedom"
-					 or zz == "sky" or zz== "trader" or zz== "monolith") then -- это сталкер
-						return
-					end
-					if (count == 1) then
-						m_who = game.translate_string(news_data.community_name[zz][3])
-					else
-						m_who = game.translate_string(news_data.community_name[zz][4])
-					end
-				else
-					printf("on_spawn_group - empty community_name for "..zz)
-				end
-				if (m_who == "") then return end
-				if (count == 1) then
-					m_str = format_template_spawn(level, position, m_who)
-				else
-					m_str = format_template_spawn_group(level, position, m_who, count)					
-				end
-				do_news(m_str, s_author, math.random(timer_spawn, timer_spawn*5), 15, "news", author.id)
+			if m_who == "" then return end
+			local author = get_nearest_stalker(level, position, dist_seen, 0)
+			if not author then return end
+			if count == 1 then
+				m_str = format_template_spawn(level, position, m_who)
+			else
+				m_str = format_template_spawn_group(level, position, m_who, count)
 			end
+			do_news(m_str, get_npc_name(author), math.random(timer_spawn, timer_spawn * 5), 15, "news", author.id)
 		end
 	end
 end
@@ -288,6 +313,53 @@ end
 -- Собираем инфу о погибшем
 -- Собираем инфу о виновнике смерти
 -- Готовим сообщение
+
+function queue_death(victim, killer)
+	if not victim then return end
+	if not IsStalker(victim) then return end
+	local vid = victim.id
+	if type(vid) == "function" then vid = victim:id() end
+	if not vid then return end
+	local kid = nil
+	if killer then
+		kid = killer.id
+		if type(kid) == "function" then kid = killer:id() end
+	end
+	if #death_queue >= death_queue_max then
+		process_death_queue(1)
+	end
+	death_queue[#death_queue + 1] = {victim = vid, killer = kid}
+end
+
+function process_death_queue(limit)
+	limit = limit or 1
+	for i = 1, limit do
+		local item = table.remove(death_queue, 1)
+		if not item then break end
+		local victim = level.object_by_id(item.victim)
+		if victim then
+			local killer = item.killer and level.object_by_id(item.killer) or nil
+			on_death(victim, killer)
+		end
+	end
+end
+
+function reset_death_queue()
+	death_queue = {}
+	death_queue_tick = 0
+end
+
+function update_death_queue()
+	if #death_queue == 0 then
+		death_queue_tick = 0
+		return
+	end
+	death_queue_tick = death_queue_tick + 1
+	if death_queue_tick < death_queue_frames then return end
+	death_queue_tick = 0
+	process_death_queue(1)
+end
+
 function on_stalker_death(victim_, killer_)
 	if (victim_ == nil) then
 		return
@@ -325,10 +397,10 @@ function on_stalker_death(victim_, killer_)
 			local m_s_weapon = ""
 			if (m_o_weapon) then
 				m_s_weapon = get_weapon_type(m_o_weapon)
-				if (m_s_weapon < 5) then m_killer_str = game.translate_string("st_stalker_death_bullet") end
-				if (m_s_weapon == 6) then m_killer_str = game.translate_string("st_stalker_death_knife") end
-				if (m_s_weapon == 8) then m_killer_str = game.translate_string("st_stalker_death_burn") end
-				if (m_s_weapon == 7 or m_s_weapon == 5) then m_killer_str = game.translate_string("st_stalker_death_grenade") end
+				if (m_s_weapon < 5) then m_killer_str = tr("st_stalker_death_bullet") end
+				if (m_s_weapon == 6) then m_killer_str = tr("st_stalker_death_knife") end
+				if (m_s_weapon == 8) then m_killer_str = tr("st_stalker_death_burn") end
+				if (m_s_weapon == 7 or m_s_weapon == 5) then m_killer_str = tr("st_stalker_death_grenade") end
 			end
 			if (IsNpcActor(killer)) then
 				add_killed_by_actor(victim) -- Отметим, что это ГГ постарался.
@@ -339,19 +411,19 @@ function on_stalker_death(victim_, killer_)
 			local m_s_weapon2 = ""
 			if (m_o_weapon2) then
 				m_s_weapon2 = get_weapon_type(m_o_weapon2)
-				if (m_s_weapon2 < 5) then m_killer_str = game.translate_string("st_stalker_death_bullet") end
-				if (m_s_weapon2 == 6) then m_killer_str = game.translate_string("st_stalker_death_knife") end
-				if (m_s_weapon2 == 8) then m_killer_str = game.translate_string("st_stalker_death_burn") end
-				if (m_s_weapon2 == 7 or m_s_weapon2 == 5) then m_killer_str = game.translate_string("st_stalker_death_grenade") end
+				if (m_s_weapon2 < 5) then m_killer_str = tr("st_stalker_death_bullet") end
+				if (m_s_weapon2 == 6) then m_killer_str = tr("st_stalker_death_knife") end
+				if (m_s_weapon2 == 8) then m_killer_str = tr("st_stalker_death_burn") end
+				if (m_s_weapon2 == 7 or m_s_weapon2 == 5) then m_killer_str = tr("st_stalker_death_grenade") end
 			end
 			m_killer = format_death_by_stalker(killer)
 		else
-			m_killer_str = game.translate_string("st_unknown_death_reason")
+			m_killer_str = tr("st_unknown_death_reason")
 			m_killer = ""
 			--log1("On stalker death - unknown killer. "..killer:name().." clsid="..get_clsid(killer))
 		end
 	end
-	if (m_killer_str==nil or m_killer_str=="") then m_killer_str = game.translate_string("st_unknown_death_reason") end
+	if (m_killer_str==nil or m_killer_str=="") then m_killer_str = tr("st_unknown_death_reason") end
 	local m_stringsms = ""
 	local rnd_dead = math.random(1,2)
 	if rnd_dead == 1 then
@@ -359,7 +431,7 @@ function on_stalker_death(victim_, killer_)
 	else
 		m_stringsms = m_name..". "..pos..", "..m_killer_str.."."
 	end
-	do_news(m_stringsms, game.translate_string("st_stalker_death"), math.random(timer_stalker_death, timer_stalker_death * 3), 10, "death", nil, 1) 
+	do_news(m_stringsms, tr("st_stalker_death"), math.random(timer_stalker_death, timer_stalker_death * 3), 10, "death", nil, 1) 
 
 	if (math.random() < prob) then
 		local name, sname = news_main.get_strings()
@@ -487,7 +559,7 @@ end
 
 function get_level_name(level_, index)
 	if index == nil then index = 1 end
-	local m_s_level 
+	local m_s_level
 	if level_ == nil then
 		m_s_level = level.name()
 	else
@@ -496,22 +568,24 @@ function get_level_name(level_, index)
 	local m_tmp_str = ""
 	if news_data.level_name[m_s_level] ~= nil then
 		if (news_data.level_name[m_s_level][index] ~= nil) then
-			m_tmp_str = game.translate_string(news_data.level_name[m_s_level][index])..""
+			m_tmp_str = tr(news_data.level_name[m_s_level][index])
 		end
 	end
 	return m_tmp_str
 end
 
 function get_npc_name(obj)
-	local m_s_name = ""
-	if (obj) then
-		m_s_name = get_npc_real_name(obj)
+	if not obj then return "" end
+	local id = obj.id
+	if type(id) == "function" then id = obj:id() end
+	if id then
+		local cached = npc_name_cache[id]
+		if cached ~= nil then return cached end
 	end
-	if (m_s_name == nil) then
-		m_s_name = ""
-	end
-	if (m_s_name == "") then
-		--m_s_name = get_npc_community(obj)
+	local m_s_name = get_npc_real_name(obj) or ""
+	if m_s_name == nil then m_s_name = "" end
+	if id and m_s_name ~= "" then
+		npc_name_cache[id] = m_s_name
 	end
 	return m_s_name
 end
@@ -556,16 +630,16 @@ function get_object_name(obj)
 	if (isGameObject(obj) and obj.section) then
 		value	= utils.cfg_get_string(ini_sys, obj:section(), "inv_name", obj, false, "", "")
 		s_name = value
-		s_name = game.translate_string(s_name)
+		s_name = tr(s_name)
 		if string.find(obj:section(),"^af_") then
-			s_name = game.translate_string("st_news_manager_main_artifact").." "..s_name
+			s_name = tr("st_news_manager_main_artifact").." "..s_name
 		end
 	elseif (obj.section_name) then
 		value	= utils.cfg_get_string(ini_sys, obj:section_name(), "inv_name", obj, false, "", "")
 		s_name = value
-		s_name = game.translate_string(s_name)
+		s_name = tr(s_name)
 		if string.find(obj:section_name(),"^af_") then
-			s_name = game.translate_string("st_news_manager_main_artifact").." "..s_name
+			s_name = tr("st_news_manager_main_artifact").." "..s_name
 		end
 	end
 	if (s_name == nil) then s_name = "" end
@@ -700,7 +774,7 @@ function get_monster_name(obj, index)
 				m_n = ""
 			else
 				if (news_data.monster_classes[m_clsid][index] ~= nil) then
-					m_n = game.translate_string(news_data.monster_classes[m_clsid][index])
+					m_n = tr(news_data.monster_classes[m_clsid][index])
 				else
 					printf("Unknown monster name for class_id: "..m_clsid.." index="..index)
 				end
@@ -717,8 +791,8 @@ function get_monster_name_by_string(str, index)
 	if index < 1 then index = 1 end
 	if(str) then
 		for k, v in pairs(news_data.monster_classes) do
-			if (v and table.getn(v)>=index and v[1] == str) then
-				m_n = game.translate_string(v[index])
+			if (v and #(v)>=index and v[1] == str) then
+				m_n = tr(v[index])
 			end
 		end
 	end
@@ -751,7 +825,7 @@ function get_anomaly_name(obj, index)
 			for k,v in pairs(news_data.anomaly_classes) do
 				if string.find(m_type, k) then
 					if (v[index] ~= nil) then
-						m_n = game.translate_string(v[index])
+						m_n = tr(v[index])
 					end
 					break
 				end
@@ -877,13 +951,13 @@ function format_death_by_monster(obj)
 	local m_class = ""
 	local m_postfix = ""
 	if (obj) then
-		m_prefix = game.translate_string(news_data.monster_prefix[math.random(table.getn(news_data.monster_prefix))])
-		local m_suffid = math.random(table.getn(news_data.monster_suffix))
-		local m_suff = game.translate_string(news_data.monster_suffix[m_suffid])
+		m_prefix = tr(news_data.monster_prefix[math.random(#(news_data.monster_prefix))])
+		local m_suffid = math.random(#(news_data.monster_suffix))
+		local m_suff = tr(news_data.monster_suffix[m_suffid])
 		if (m_suff) then
-			m_suffix = m_suff[math.random(table.getn(m_suff))]
+			m_suffix = m_suff[math.random(#(m_suff))]
 			m_class = get_monster_name(obj, m_suffid+1)
-			m_postfix = game.translate_string(news_data.rate_postfix[math.random(table.getn(news_data.rate_postfix))])
+			m_postfix = tr(news_data.rate_postfix[math.random(#(news_data.rate_postfix))])
 		end
 		if (math.random() < 0.5) then
 			m_s = m_prefix.." "..m_suffix.." "..m_class.."."..m_postfix
@@ -902,7 +976,7 @@ function format_death_by_anomaly(obj)
 	--local m_postfix = ""
 	if (obj) then
 	-- anomaly_prefix + anomaly_classes + anomaly_classes[3,4]
-		m_prefix = game.translate_string(news_data.anomaly_prefix[math.random(table.getn(news_data.anomaly_prefix))])
+		m_prefix = tr(news_data.anomaly_prefix[math.random(#(news_data.anomaly_prefix))])
 		m_class = get_anomaly_name(obj, 2)
 		m_suffix = get_anomaly_name(obj, math.random(3, 4))
 		if (math.random() < 0.5) then
@@ -982,8 +1056,8 @@ function format_death_hear_sounds(victim_, killer_, weapon_)
 						if (math.random() > news_data.weapon_classes[m_weapon]["hear_p"]) then
 							return "" -- Ничего не услышали, слишком тихое оружие...
 						end
-						m_hear_a = game.translate_string(news_data.weapon_classes[m_weapon]["hear_a"][math.random(table.getn(news_data.weapon_classes[m_weapon]["hear_a"]))])
-						m_hear_z = game.translate_string(news_data.weapon_classes[m_weapon]["hear_z"][math.random(table.getn(news_data.weapon_classes[m_weapon]["hear_z"]))])
+						m_hear_a = tr(news_data.weapon_classes[m_weapon]["hear_a"][math.random(#(news_data.weapon_classes[m_weapon]["hear_a"]))])
+						m_hear_z = tr(news_data.weapon_classes[m_weapon]["hear_z"][math.random(#(news_data.weapon_classes[m_weapon]["hear_z"]))])
 						m_s = format_template_hear(victim_, m_hear_a, m_hear_z)
 					end
 				end
@@ -994,18 +1068,18 @@ function format_death_hear_sounds(victim_, killer_, weapon_)
 					if (math.random() > news_data.weapon_classes[m_weapon]["hear_p"]) then
 						return "" -- Ничего не услышали, слишком тихое оружие...
 					end
-					m_hear_a = game.translate_string(news_data.weapon_classes[m_weapon]["hear_a"][math.random(table.getn(news_data.weapon_classes[m_weapon]["hear_a"]))])
-					m_hear_z = game.translate_string(news_data.weapon_classes[m_weapon]["hear_z"][math.random(table.getn(news_data.weapon_classes[m_weapon]["hear_z"]))])
+					m_hear_a = tr(news_data.weapon_classes[m_weapon]["hear_a"][math.random(#(news_data.weapon_classes[m_weapon]["hear_a"]))])
+					m_hear_z = tr(news_data.weapon_classes[m_weapon]["hear_z"][math.random(#(news_data.weapon_classes[m_weapon]["hear_z"]))])
 					m_s = format_template_hear(victim_, m_hear_a, m_hear_z)
 				end			
 			end
 		elseif (killer_ and victim_ and _g.IsMonster(victim_) ~= true and (IsAnomaly(killer_) or _g.IsMonster(killer_))) then
-			m_hear_a = game.translate_string("st_news_manager_main_m_hear_a")
-			m_hear_z = game.translate_string("st_news_manager_main_m_hear_z")
+			m_hear_a = tr("st_news_manager_main_m_hear_a")
+			m_hear_z = tr("st_news_manager_main_m_hear_z")
 			m_s = format_template_hear(victim_, m_hear_a, m_hear_z)
 		elseif ((killer_ and _g.IsMonster(killer_)) or (victim_ and _g.IsMonster(victim_))) then
-			m_hear_a = game.translate_string("st_news_manager_main_m_roar_a")
-			m_hear_z = game.translate_string("st_news_manager_main_m_roar_z")
+			m_hear_a = tr("st_news_manager_main_m_roar_a")
+			m_hear_z = tr("st_news_manager_main_m_roar_z")
 			m_s = format_template_hear(victim_, m_hear_a, m_hear_z)
 		else
 			if (victim_ and victim_.name) then
@@ -1022,472 +1096,407 @@ function format_death_hear_sounds(victim_, killer_, weapon_)
 	return m_s
 end
 
-function format_template_killer_act(obj)
-	local m_s = ""
-	if(obj ~= nil) then
-		local m_class = ""
-		local m_level = get_point_description(get_object_levelname(obj), get_object_position(obj))
-		if (m_level == "") then return "" end
-		if (_g.IsMonster(obj)) then
-			m_class = get_monster_name(obj, 4)
-		else
-			local m_comm  = get_npc_community(obj)
-			if (m_comm and news_data.community_name[m_comm]) then
-				m_class = game.translate_string(news_data.community_name[m_comm][3])
-			end
-		end
-		local t = {
-			["class"] = m_class,
-			["level"] = m_level,
-			["killed_a"] = game.translate_string(news_data.common["killed_a"][math.random(table.getn(news_data.common["killed_a"]))]),
-			["killed_z"] = game.translate_string(news_data.common["killed_z"][math.random(table.getn(news_data.common["killed_z"]))]),
-			["hard_a"] = game.translate_string(news_data.common["hard_a"][math.random(table.getn(news_data.common["hard_a"]))]),
-			["hard_z"] = game.translate_string(news_data.common["hard_z"][math.random(table.getn(news_data.common["hard_z"]))]),
-			["meet_a"] = game.translate_string(news_data.common["meet_a"][math.random(table.getn(news_data.common["meet_a"]))]),
-			["meet_z"] = game.translate_string(news_data.common["meet_z"][math.random(table.getn(news_data.common["meet_z"]))]),
-			["when_a"] = game.translate_string(news_data.common["when_a"][math.random(table.getn(news_data.common["when_a"]))]),
-			["when_z"] = game.translate_string(news_data.common["when_z"][math.random(table.getn(news_data.common["when_z"]))])			
-		}
-		local m_string = game.translate_string(news_data.killer_act_templates[math.random(table.getn(news_data.killer_act_templates))])		
-		for key0, value in pairs(t) do
-			m_s = string.gsub(m_string, "%$"..key0, value)
-			m_string = m_s
-		end
-		m_s = m_string
-	end
-	return m_s
+local function pick(tbl)
+	return tr(tbl[math.random(#tbl)])
 end
 
+local function apply_template(m_string, values)
+	local s = m_string
+	local cache = {}
+	local done = {}
+	for key in string.gmatch(m_string, "%$([%w_]+)") do
+		local v
+		if done[key] then
+			v = cache[key]
+		else
+			v = values[key]
+			if type(v) == "function" then v = v() end
+			cache[key] = v
+			done[key] = true
+		end
+		if v ~= nil then
+			local repl = tostring(v):gsub("%%", "%%%%")
+			s = string.gsub(s, "%$" .. key, repl)
+		end
+	end
+	return s
+end
+
+function format_template_killer_act(obj)
+	if not obj then return "" end
+	local m_class = ""
+	local m_level = get_point_description(get_object_levelname(obj), get_object_position(obj))
+	if m_level == "" then return "" end
+	if _g.IsMonster(obj) then
+		m_class = get_monster_name(obj, 4)
+	else
+		local m_comm = get_npc_community(obj)
+		if m_comm and news_data.community_name[m_comm] then
+			m_class = tr(news_data.community_name[m_comm][3])
+		end
+	end
+	local m_string = tr(news_data.killer_act_templates[math.random(#news_data.killer_act_templates)])
+	return apply_template(m_string, {
+		["class"]    = function() return m_class end,
+		["level"]    = function() return m_level end,
+		["killed_a"] = function() return pick(news_data.common.killed_a) end,
+		["killed_z"] = function() return pick(news_data.common.killed_z) end,
+		["hard_a"]   = function() return pick(news_data.common.hard_a) end,
+		["hard_z"]   = function() return pick(news_data.common.hard_z) end,
+		["meet_a"]   = function() return pick(news_data.common.meet_a) end,
+		["meet_z"]   = function() return pick(news_data.common.meet_z) end,
+		["when_a"]   = function() return pick(news_data.common.when_a) end,
+		["when_z"]   = function() return pick(news_data.common.when_z) end,
+	})
+end
 
 function format_template_weapon(weapon_type)
-	local m_s = ""
-	if(weapon_type and news_data.weapon_classes[weapon_type] ~= nil and news_data.weapon_classes[weapon_type]["name"]) then
-		local t = {
-			["weapon_name_2"] = game.translate_string(news_data.weapon_classes[weapon_type]["name"][2]),
-			["weapon_name_3"] = game.translate_string(news_data.weapon_classes[weapon_type]["name"][3]),
-			["weapon_hit_a"] = game.translate_string(news_data.weapon_classes[weapon_type]["hit_a"][math.random(table.getn(news_data.weapon_classes[weapon_type]["hit_a"]))]),
-			["weapon_hit_z"] = game.translate_string(news_data.weapon_classes[weapon_type]["hit_z"][math.random(table.getn(news_data.weapon_classes[weapon_type]["hit_z"]))]),
-			["kill_a"] = game.translate_string(news_data.common["kill_a"][math.random(table.getn(news_data.common["kill_a"]))]),
-			["kill_z"] = game.translate_string(news_data.common["kill_z"][math.random(table.getn(news_data.common["kill_z"]))]),
-			["sad_a"] = game.translate_string(news_data.common["sad_a"][math.random(table.getn(news_data.common["sad_a"]))]),
-			["sad_z"] = game.translate_string(news_data.common["sad_z"][math.random(table.getn(news_data.common["sad_z"]))]),
-			["fun_a"] = game.translate_string(news_data.common["fun_a"][math.random(table.getn(news_data.common["fun_a"]))]),
-			["fun_z"] = game.translate_string(news_data.common["fun_z"][math.random(table.getn(news_data.common["fun_z"]))]),
-			["prob_a"] = game.translate_string(news_data.common["prob_a"][math.random(table.getn(news_data.common["prob_a"]))]),
-			["prob_z"] = game.translate_string(news_data.common["prob_z"][math.random(table.getn(news_data.common["prob_z"]))])
-		}
-		local m_string = game.translate_string(news_data.weapon_templates[math.random(table.getn(news_data.weapon_templates))])			
-		for key0, value in pairs(t) do
-			m_s = string.gsub(m_string, "%$"..key0, value)
-			m_string = m_s
-		end
-		m_s = m_string
+	if not (weapon_type and news_data.weapon_classes[weapon_type] and news_data.weapon_classes[weapon_type]["name"]) then
+		return ""
 	end
-	return m_s
+	local wc = news_data.weapon_classes[weapon_type]
+	local m_string = tr(news_data.weapon_templates[math.random(#news_data.weapon_templates)])
+	return apply_template(m_string, {
+		["weapon_name_2"] = function() return tr(wc["name"][2]) end,
+		["weapon_name_3"] = function() return tr(wc["name"][3]) end,
+		["weapon_hit_a"]  = function() return pick(wc["hit_a"]) end,
+		["weapon_hit_z"]  = function() return pick(wc["hit_z"]) end,
+		["kill_a"]        = function() return pick(news_data.common.kill_a) end,
+		["kill_z"]        = function() return pick(news_data.common.kill_z) end,
+		["sad_a"]         = function() return pick(news_data.common.sad_a) end,
+		["sad_z"]         = function() return pick(news_data.common.sad_z) end,
+		["fun_a"]         = function() return pick(news_data.common.fun_a) end,
+		["fun_z"]         = function() return pick(news_data.common.fun_z) end,
+		["prob_a"]        = function() return pick(news_data.common.prob_a) end,
+		["prob_z"]        = function() return pick(news_data.common.prob_z) end,
+	})
 end
 
 function format_template_corpse_stalker(obj)
-	local m_s = ""
-	if(obj ~= nil) then
-		local m_name  = get_npc_name(obj)
-		local m_level = get_point_description(get_object_levelname(obj), get_object_position(obj)) 
-		if (m_level == "") then return "" end
-		local m_rank  = get_npc_rank(obj)
-		local m_rank_s = ""
-		if (m_rank and news_data.rate_name[m_rank]) then
-			m_rank_s = game.translate_string(news_data.rate_name[m_rank][math.random(2, table.getn(news_data.rate_name[m_rank]))])
-		end
-		local t = {
-			["name"] = m_name,
-			["level"] = m_level,
-			["rate"] = m_rank_s,
-			["kill_a"] = game.translate_string(news_data.common["kill_a"][math.random(table.getn(news_data.common["kill_a"]))]),
-			["kill_z"] = game.translate_string(news_data.common["kill_z"][math.random(table.getn(news_data.common["kill_z"]))]),
-			["sad_a"] = game.translate_string(news_data.common["sad_a"][math.random(table.getn(news_data.common["sad_a"]))]),
-			["sad_z"] = game.translate_string(news_data.common["sad_z"][math.random(table.getn(news_data.common["sad_z"]))]),
-			["fun_a"] = game.translate_string(news_data.common["fun_a"][math.random(table.getn(news_data.common["fun_a"]))]),
-			["fun_z"] = game.translate_string(news_data.common["fun_z"][math.random(table.getn(news_data.common["fun_z"]))]),
-			["prob_a"] = game.translate_string(news_data.common["prob_a"][math.random(table.getn(news_data.common["prob_a"]))]),
-			["prob_z"] = game.translate_string(news_data.common["prob_z"][math.random(table.getn(news_data.common["prob_z"]))]),
-			["corpse_a"] = game.translate_string(news_data.common["corpse_a"][math.random(table.getn(news_data.common["corpse_a"]))]),
-			["corpse_z"] = game.translate_string(news_data.common["corpse_z"][math.random(table.getn(news_data.common["corpse_z"]))]),
-			["seen_a"] = game.translate_string(news_data.common["seen_a"][math.random(table.getn(news_data.common["seen_a"]))]),
-			["seen_z"] = game.translate_string(news_data.common["seen_z"][math.random(table.getn(news_data.common["seen_z"]))]),
-			["when_a"] = game.translate_string(news_data.common["when_a"][math.random(table.getn(news_data.common["when_a"]))]),
-			["when_z"] = game.translate_string(news_data.common["when_z"][math.random(table.getn(news_data.common["when_z"]))])			
-		}
-		local m_string = game.translate_string(news_data.stalker_corpse_templates[math.random(table.getn(news_data.stalker_corpse_templates))])
-		for key0, value in pairs(t) do
-			m_s = string.gsub(m_string, "%$"..key0, value)
-			m_string = m_s
-		end
-		m_s = m_string
+	if not obj then return "" end
+	local m_name = get_npc_name(obj)
+	local m_level = get_point_description(get_object_levelname(obj), get_object_position(obj))
+	if m_level == "" then return "" end
+	local m_rank = get_npc_rank(obj)
+	local m_rank_s = ""
+	if m_rank and news_data.rate_name[m_rank] then
+		m_rank_s = tr(news_data.rate_name[m_rank][math.random(2, #(news_data.rate_name[m_rank]))])
 	end
-	return m_s
+	local m_string = tr(news_data.stalker_corpse_templates[math.random(#news_data.stalker_corpse_templates)])
+	return apply_template(m_string, {
+		["name"]     = function() return m_name end,
+		["level"]    = function() return m_level end,
+		["rate"]     = function() return m_rank_s end,
+		["kill_a"]   = function() return pick(news_data.common.kill_a) end,
+		["kill_z"]   = function() return pick(news_data.common.kill_z) end,
+		["sad_a"]    = function() return pick(news_data.common.sad_a) end,
+		["sad_z"]    = function() return pick(news_data.common.sad_z) end,
+		["fun_a"]    = function() return pick(news_data.common.fun_a) end,
+		["fun_z"]    = function() return pick(news_data.common.fun_z) end,
+		["prob_a"]   = function() return pick(news_data.common.prob_a) end,
+		["prob_z"]   = function() return pick(news_data.common.prob_z) end,
+		["corpse_a"] = function() return pick(news_data.common.corpse_a) end,
+		["corpse_z"] = function() return pick(news_data.common.corpse_z) end,
+		["seen_a"]   = function() return pick(news_data.common.seen_a) end,
+		["seen_z"]   = function() return pick(news_data.common.seen_z) end,
+		["when_a"]   = function() return pick(news_data.common.when_a) end,
+		["when_z"]   = function() return pick(news_data.common.when_z) end,
+	})
 end
 
 function format_template_corpse_npc(obj)
-	local m_s = ""
-	if(obj ~= nil) then
-		local m_name  = get_npc_name(obj)
-		if (m_name == "") then
-			m_name = game.translate_string("st_news_manager_main_recently_in_zone")
-			local m_rank  = get_npc_rank(obj)
-			local m_rank_s = ""
-			if (m_rank and news_data.rate_name[m_rank]) then
-				m_rank_s = game.translate_string(news_data.rate_name[m_rank][math.random(2, table.getn(news_data.rate_name[m_rank]))])
-				m_name = m_rank_s
-			end					
+	if not obj then return "" end
+	local m_name = get_npc_name(obj)
+	if m_name == "" then
+		m_name = tr("st_news_manager_main_recently_in_zone")
+		local m_rank = get_npc_rank(obj)
+		local m_rank_s = ""
+		if m_rank and news_data.rate_name[m_rank] then
+			m_rank_s = tr(news_data.rate_name[m_rank][math.random(2, #(news_data.rate_name[m_rank]))])
+			m_name = m_rank_s
 		end
-		local m_level = get_point_description(get_object_levelname(obj), get_object_position(obj))
-		if (m_level == "") then return "" end
-		local m_comm  = get_npc_community(obj)
-		local m_class = ""
-		if (m_comm and news_data.community_name[m_comm]) then
-			m_class = game.translate_string(news_data.community_name[m_comm][3])
-		end
-		local t = {
-			["name"] = m_name,
-			["level"] = m_level,
-			["class"] = m_class,
-			["kill_a"] = game.translate_string(news_data.common["kill_a"][math.random(table.getn(news_data.common["kill_a"]))]),
-			["kill_z"] = game.translate_string(news_data.common["kill_z"][math.random(table.getn(news_data.common["kill_z"]))]),
-			["sad_a"] = game.translate_string(news_data.common["sad_a"][math.random(table.getn(news_data.common["sad_a"]))]),
-			["sad_z"] = game.translate_string(news_data.common["sad_z"][math.random(table.getn(news_data.common["sad_z"]))]),
-			["fun_a"] = game.translate_string(news_data.common["fun_a"][math.random(table.getn(news_data.common["fun_a"]))]),
-			["fun_z"] = game.translate_string(news_data.common["fun_z"][math.random(table.getn(news_data.common["fun_z"]))]),
-			["prob_a"] = game.translate_string(news_data.common["prob_a"][math.random(table.getn(news_data.common["prob_a"]))]),
-			["prob_z"] = game.translate_string(news_data.common["prob_z"][math.random(table.getn(news_data.common["prob_z"]))]),
-			["corpse_a"] = game.translate_string(news_data.common["corpse_a"][math.random(table.getn(news_data.common["corpse_a"]))]),
-			["corpse_z"] = game.translate_string(news_data.common["corpse_z"][math.random(table.getn(news_data.common["corpse_z"]))]),
-			["corpse_name_a"] = game.translate_string(news_data.common["corpse_name_a"][math.random(table.getn(news_data.common["corpse_name_a"]))]),
-			["corpse_name_z"] = game.translate_string(news_data.common["corpse_name_z"][math.random(table.getn(news_data.common["corpse_name_z"]))]),
-			["seen_a"] = game.translate_string(news_data.common["seen_a"][math.random(table.getn(news_data.common["seen_a"]))]),
-			["seen_z"] = game.translate_string(news_data.common["seen_z"][math.random(table.getn(news_data.common["seen_z"]))]),
-			["when_a"] = game.translate_string(news_data.common["when_a"][math.random(table.getn(news_data.common["when_a"]))]),
-			["when_z"] = game.translate_string(news_data.common["when_z"][math.random(table.getn(news_data.common["when_z"]))])			
-		}
-		local m_string = game.translate_string(news_data.npc_corpse_templates[math.random(table.getn(news_data.npc_corpse_templates))])			
-		for key0, value in pairs(t) do
-			m_s = string.gsub(m_string, "%$"..key0, value)
-			m_string = m_s
-		end
-		m_s = m_string
 	end
-	return m_s
+	local m_level = get_point_description(get_object_levelname(obj), get_object_position(obj))
+	if m_level == "" then return "" end
+	local m_comm = get_npc_community(obj)
+	local m_class = ""
+	if m_comm and news_data.community_name[m_comm] then
+		m_class = tr(news_data.community_name[m_comm][3])
+	end
+	local m_string = tr(news_data.npc_corpse_templates[math.random(#news_data.npc_corpse_templates)])
+	return apply_template(m_string, {
+		["name"]          = function() return m_name end,
+		["level"]         = function() return m_level end,
+		["class"]         = function() return m_class end,
+		["kill_a"]        = function() return pick(news_data.common.kill_a) end,
+		["kill_z"]        = function() return pick(news_data.common.kill_z) end,
+		["sad_a"]         = function() return pick(news_data.common.sad_a) end,
+		["sad_z"]         = function() return pick(news_data.common.sad_z) end,
+		["fun_a"]         = function() return pick(news_data.common.fun_a) end,
+		["fun_z"]         = function() return pick(news_data.common.fun_z) end,
+		["prob_a"]        = function() return pick(news_data.common.prob_a) end,
+		["prob_z"]        = function() return pick(news_data.common.prob_z) end,
+		["corpse_a"]      = function() return pick(news_data.common.corpse_a) end,
+		["corpse_z"]      = function() return pick(news_data.common.corpse_z) end,
+		["corpse_name_a"] = function() return pick(news_data.common.corpse_name_a) end,
+		["corpse_name_z"] = function() return pick(news_data.common.corpse_name_z) end,
+		["seen_a"]        = function() return pick(news_data.common.seen_a) end,
+		["seen_z"]        = function() return pick(news_data.common.seen_z) end,
+		["when_a"]        = function() return pick(news_data.common.when_a) end,
+		["when_z"]        = function() return pick(news_data.common.when_z) end,
+	})
 end
 
 function format_template_corpse_monster(obj)
-	local m_s = ""
-	if(obj ~= nil) then
-		local m_level = get_point_description(get_object_levelname(obj), get_object_position(obj))
-		if (m_level == "") then return "" end		
-		local m_name  = get_monster_name(obj, 3)
-		local m_name2 = get_monster_name(obj, 4)
-		local t = {
-			["name"] = m_name,
-			["class"] = m_name2,
-			["c_corpse"] = m_name,
-			["level"] = m_level,
-			["kill_a"] = game.translate_string(news_data.common["kill_a"][math.random(table.getn(news_data.common["kill_a"]))]),
-			["kill_z"] = game.translate_string(news_data.common["kill_z"][math.random(table.getn(news_data.common["kill_z"]))]),
-			["sad_a"] = game.translate_string(news_data.common["sad_a"][math.random(table.getn(news_data.common["sad_a"]))]),
-			["sad_z"] = game.translate_string(news_data.common["sad_z"][math.random(table.getn(news_data.common["sad_z"]))]),
-			["fun_a"] = game.translate_string(news_data.common["fun_a"][math.random(table.getn(news_data.common["fun_a"]))]),
-			["fun_z"] = game.translate_string(news_data.common["fun_z"][math.random(table.getn(news_data.common["fun_z"]))]),
-			["prob_a"] = game.translate_string(news_data.common["prob_a"][math.random(table.getn(news_data.common["prob_a"]))]),
-			["prob_z"] = game.translate_string(news_data.common["prob_z"][math.random(table.getn(news_data.common["prob_z"]))]),
-			["corpse_a"] = game.translate_string(news_data.common["corpse_a"][math.random(table.getn(news_data.common["corpse_a"]))]),
-			["corpse_z"] = game.translate_string(news_data.common["corpse_z"][math.random(table.getn(news_data.common["corpse_z"]))]),
-			["seen_a"] = game.translate_string(news_data.common["seen_a"][math.random(table.getn(news_data.common["seen_a"]))]),
-			["seen_z"] = game.translate_string(news_data.common["seen_z"][math.random(table.getn(news_data.common["seen_z"]))]),
-			["when_a"] = game.translate_string(news_data.common["when_a"][math.random(table.getn(news_data.common["when_a"]))]),
-			["when_z"] = game.translate_string(news_data.common["when_z"][math.random(table.getn(news_data.common["when_z"]))])			
-		}
-		local m_string = game.translate_string(news_data.monster_corpse_templates[math.random(table.getn(news_data.monster_corpse_templates))])			
-		for key0, value in pairs(t) do
-			m_s = string.gsub(m_string, "%$"..key0, value)
-			m_string = m_s
-		end
-		m_s = m_string
-	end
-	return m_s
+	if not obj then return "" end
+	local m_level = get_point_description(get_object_levelname(obj), get_object_position(obj))
+	if m_level == "" then return "" end
+	local m_name = get_monster_name(obj, 3)
+	local m_name2 = get_monster_name(obj, 4)
+	local m_string = tr(news_data.monster_corpse_templates[math.random(#news_data.monster_corpse_templates)])
+	return apply_template(m_string, {
+		["name"]     = function() return m_name end,
+		["class"]    = function() return m_name2 end,
+		["c_corpse"] = function() return m_name end,
+		["level"]    = function() return m_level end,
+		["kill_a"]   = function() return pick(news_data.common.kill_a) end,
+		["kill_z"]   = function() return pick(news_data.common.kill_z) end,
+		["sad_a"]    = function() return pick(news_data.common.sad_a) end,
+		["sad_z"]    = function() return pick(news_data.common.sad_z) end,
+		["fun_a"]    = function() return pick(news_data.common.fun_a) end,
+		["fun_z"]    = function() return pick(news_data.common.fun_z) end,
+		["prob_a"]   = function() return pick(news_data.common.prob_a) end,
+		["prob_z"]   = function() return pick(news_data.common.prob_z) end,
+		["corpse_a"] = function() return pick(news_data.common.corpse_a) end,
+		["corpse_z"] = function() return pick(news_data.common.corpse_z) end,
+		["seen_a"]   = function() return pick(news_data.common.seen_a) end,
+		["seen_z"]   = function() return pick(news_data.common.seen_z) end,
+		["when_a"]   = function() return pick(news_data.common.when_a) end,
+		["when_z"]   = function() return pick(news_data.common.when_z) end,
+	})
 end
 
 function format_template_hear(obj, hear_a, hear_z)
-	local m_s = ""
-	local m_level = ""
+	if not obj then return "" end
 	local m_pos
-	if (obj) then
-		if (isGameObject(obj)) then
-			m_pos = obj:position()
-		else
-			m_pos = obj.position
-		end
-		if (m_pos) then
-			m_level = get_point_description(get_object_levelname(obj), m_pos)
-			if (m_level == "") then return "" end			
-		end
-		local t = {
-			["level"] = m_level, 
-			["hear_a"] = hear_a,
-			["hear_z"] = hear_z,
-			["carefull_a"] = game.translate_string(news_data.common["carefull_a"][math.random(table.getn(news_data.common["carefull_a"]))]),
-			["carefull_z"] = game.translate_string(news_data.common["carefull_z"][math.random(table.getn(news_data.common["carefull_z"]))]),
-			["when_a"] = game.translate_string(news_data.common["when_a"][math.random(table.getn(news_data.common["when_a"]))]),
-			["when_z"] = game.translate_string(news_data.common["when_z"][math.random(table.getn(news_data.common["when_z"]))])			
-		}
-		local m_string = game.translate_string(news_data.hear_sounds_tempates[math.random(table.getn(news_data.hear_sounds_tempates))])		
-		for key0, value in pairs(t) do
-			m_s = string.gsub(m_string, "%$"..key0, value)
-			m_string = m_s
-		end
-		m_s = m_string
+	if isGameObject(obj) then
+		m_pos = obj:position()
+	else
+		m_pos = obj.position
 	end
-	return m_s
+	if not m_pos then return "" end
+	local m_level = get_point_description(get_object_levelname(obj), m_pos)
+	if m_level == "" then return "" end
+	local m_string = tr(news_data.hear_sounds_tempates[math.random(#news_data.hear_sounds_tempates)])
+	return apply_template(m_string, {
+		["level"]      = function() return m_level end,
+		["hear_a"]     = function() return hear_a end,
+		["hear_z"]     = function() return hear_z end,
+		["carefull_a"] = function() return pick(news_data.common.carefull_a) end,
+		["carefull_z"] = function() return pick(news_data.common.carefull_z) end,
+		["when_a"]     = function() return pick(news_data.common.when_a) end,
+		["when_z"]     = function() return pick(news_data.common.when_z) end,
+	})
 end
 
 function format_template_spawn(level_, position, class)
-	local m_s = ""
-	local m_level = ""
-	local m_pos
-	if (level_ and position and class) then
-		m_pos = position
-		m_level = get_point_description(level_, m_pos)
-		if (m_level == "") then return "" end			
-		local t = {
-			["level"] = m_level, 
-			["class"] = class,
-			["carefull_a"] = game.translate_string(news_data.common["carefull_a"][math.random(table.getn(news_data.common["carefull_a"]))]),
-			["carefull_z"] = game.translate_string(news_data.common["carefull_z"][math.random(table.getn(news_data.common["carefull_z"]))]),
-			["seen_a"] = game.translate_string(news_data.common["spawn_seen_a"][math.random(table.getn(news_data.common["spawn_seen_a"]))]),
-			["seen_z"] = game.translate_string(news_data.common["spawn_seen_z"][math.random(table.getn(news_data.common["spawn_seen_z"]))]),
-			["when_a"] = game.translate_string(news_data.common["when_a"][math.random(table.getn(news_data.common["when_a"]))]),
-			["when_z"] = game.translate_string(news_data.common["when_z"][math.random(table.getn(news_data.common["when_z"]))])
-		}
-		local m_string = game.translate_string(news_data.spawn_templates[math.random(table.getn(news_data.spawn_templates))])	
-		for key0, value in pairs(t) do
-			m_s = string.gsub(m_string, "%$"..key0, value)
-			m_string = m_s
-		end
-		m_s = m_string
-	end
-	return m_s
+	if not (level_ and position and class) then return "" end
+	local m_level = get_point_description(level_, position)
+	if m_level == "" then return "" end
+	local m_string = tr(news_data.spawn_templates[math.random(#news_data.spawn_templates)])
+	return apply_template(m_string, {
+		["level"]      = function() return m_level end,
+		["class"]      = function() return class end,
+		["carefull_a"] = function() return pick(news_data.common.carefull_a) end,
+		["carefull_z"] = function() return pick(news_data.common.carefull_z) end,
+		["seen_a"]     = function() return pick(news_data.common.spawn_seen_a) end,
+		["seen_z"]     = function() return pick(news_data.common.spawn_seen_z) end,
+		["when_a"]     = function() return pick(news_data.common.when_a) end,
+		["when_z"]     = function() return pick(news_data.common.when_z) end,
+	})
 end
 
 function format_template_spawn_group(level_, position, class, count)
-	local m_s = ""
-	local m_level = ""
-	local m_pos
-	if (level_ and position and class and count) then
-		m_pos = position
-		m_level = get_point_description(level_, m_pos)
-		if (m_level == "") then return "" end			
-		local s_count = ""
-		if (count == 1) then
-			s_count = game.translate_string("st_news_manager_main_count_1")
-		elseif(count == 2) then
-			s_count = game.translate_string("st_news_manager_main_count_2")
-		elseif(count == 3) then
-			s_count = game.translate_string("st_news_manager_main_count_3")
-		elseif(count >= 4 and count < 6) then
-			s_count = game.translate_string("st_news_manager_main_count_4")
-		elseif(count >= 6 and count < 8) then
-			s_count = game.translate_string("st_news_manager_main_count_5")
-		else
-			s_count = game.translate_string("st_news_manager_main_count_6")
-		end
-		
-		local t = {
-			["level"] = m_level, 
-			["class"] = class,
-			["count"] = s_count,
-			["carefull_a"] = game.translate_string(news_data.common["carefull_a"][math.random(table.getn(news_data.common["carefull_a"]))]),
-			["carefull_z"] = game.translate_string(news_data.common["carefull_z"][math.random(table.getn(news_data.common["carefull_z"]))]),
-			["seen_a"] = game.translate_string(news_data.common["spawn_seen_a"][math.random(table.getn(news_data.common["spawn_seen_a"]))]),
-			["seen_z"] = game.translate_string(news_data.common["spawn_seen_z"][math.random(table.getn(news_data.common["spawn_seen_z"]))]),
-			["when_a"] = game.translate_string(news_data.common["when_a"][math.random(table.getn(news_data.common["when_a"]))]),
-			["when_z"] = game.translate_string(news_data.common["when_z"][math.random(table.getn(news_data.common["when_z"]))])
-		}
-		local m_string = game.translate_string(news_data.spawn_templates_group[math.random(table.getn(news_data.spawn_templates_group))])		
-		for key0, value in pairs(t) do
-			m_s = string.gsub(m_string, "%$"..key0, value)
-			m_string = m_s
-		end
-		m_s = m_string
+	if not (level_ and position and class and count) then return "" end
+	local m_level = get_point_description(level_, position)
+	if m_level == "" then return "" end
+	local s_count
+	if count == 1 then
+		s_count = tr("st_news_manager_main_count_1")
+	elseif count == 2 then
+		s_count = tr("st_news_manager_main_count_2")
+	elseif count == 3 then
+		s_count = tr("st_news_manager_main_count_3")
+	elseif count >= 4 and count < 6 then
+		s_count = tr("st_news_manager_main_count_4")
+	elseif count >= 6 and count < 8 then
+		s_count = tr("st_news_manager_main_count_5")
+	else
+		s_count = tr("st_news_manager_main_count_6")
 	end
-	return m_s
+	local m_string = tr(news_data.spawn_templates_group[math.random(#news_data.spawn_templates_group)])
+	return apply_template(m_string, {
+		["level"]      = function() return m_level end,
+		["class"]      = function() return class end,
+		["count"]      = function() return s_count end,
+		["carefull_a"] = function() return pick(news_data.common.carefull_a) end,
+		["carefull_z"] = function() return pick(news_data.common.carefull_z) end,
+		["seen_a"]     = function() return pick(news_data.common.spawn_seen_a) end,
+		["seen_z"]     = function() return pick(news_data.common.spawn_seen_z) end,
+		["when_a"]     = function() return pick(news_data.common.when_a) end,
+		["when_z"]     = function() return pick(news_data.common.when_z) end,
+	})
 end
 
 function format_template_actor_seen(level_, position, class)
-	local m_s = ""
-	local m_level = ""
-	local m_pos
-	if (level_ and position and class) then
-		m_pos = position
-		m_level = get_point_description(level_, m_pos)
-		if (m_level == "") then return "" end			
-		local t = {
-			["level"] = m_level, 
-			["class"] = class,
-			["kill_seen_a"] = game.translate_string(news_data.common["kill_seen_a"][math.random(table.getn(news_data.common["kill_seen_a"]))]),
-			["kill_seen_z"] = game.translate_string(news_data.common["kill_seen_z"][math.random(table.getn(news_data.common["kill_seen_z"]))]),
-			["when_a"] = game.translate_string(news_data.common["when_a"][math.random(table.getn(news_data.common["when_a"]))]),
-			["when_z"] = game.translate_string(news_data.common["when_z"][math.random(table.getn(news_data.common["when_z"]))]),
-			["fun_a"] = game.translate_string(news_data.common["fun_a"][math.random(table.getn(news_data.common["fun_a"]))]),
-			["fun_z"] = game.translate_string(news_data.common["fun_z"][math.random(table.getn(news_data.common["fun_z"]))]),
-			["killed_a"] = game.translate_string(news_data.common["killed_a"][math.random(table.getn(news_data.common["killed_a"]))]),
-			["killed_z"] = game.translate_string(news_data.common["killed_z"][math.random(table.getn(news_data.common["killed_z"]))]),
-			["cool_a"] = game.translate_string(news_data.common["cool_a"][math.random(table.getn(news_data.common["cool_a"]))]),
-			["cool_z"] = game.translate_string(news_data.common["cool_z"][math.random(table.getn(news_data.common["cool_z"]))])						
-		}
-		local m_string = ""
-		m_string = game.translate_string(news_data.actor_seen_public_templates[math.random(table.getn(news_data.actor_seen_public_templates))])		
-		for key0, value in pairs(t) do
-			m_s = string.gsub(m_string, "%$"..key0, value)
-			m_string = m_s
-		end
-		m_s = m_string
-	end
-	return m_s
+	if not (level_ and position and class) then return "" end
+	local m_level = get_point_description(level_, position)
+	if m_level == "" then return "" end
+	local m_string = tr(news_data.actor_seen_public_templates[math.random(#news_data.actor_seen_public_templates)])
+	return apply_template(m_string, {
+		["level"]       = function() return m_level end,
+		["class"]       = function() return class end,
+		["kill_seen_a"] = function() return pick(news_data.common.kill_seen_a) end,
+		["kill_seen_z"] = function() return pick(news_data.common.kill_seen_z) end,
+		["when_a"]      = function() return pick(news_data.common.when_a) end,
+		["when_z"]      = function() return pick(news_data.common.when_z) end,
+		["fun_a"]       = function() return pick(news_data.common.fun_a) end,
+		["fun_z"]       = function() return pick(news_data.common.fun_z) end,
+		["killed_a"]    = function() return pick(news_data.common.killed_a) end,
+		["killed_z"]    = function() return pick(news_data.common.killed_z) end,
+		["cool_a"]      = function() return pick(news_data.common.cool_a) end,
+		["cool_z"]      = function() return pick(news_data.common.cool_z) end,
+	})
 end
 
 function format_template_actor_seen_group(level_, position, class, count)
-	local m_s = ""
-	local m_level = ""
-	local m_pos
-	if (level_ and position and class and count) then
-		m_pos = position
-		m_level = get_point_description(level_, m_pos)
-		if (m_level == "") then return "" end			
-		local s_count = ""
-		if (count == 1) then
-			s_count = ""
-		elseif(count == 2) then
-			s_count = game.translate_string("st_news_manager_main_count_7")
-		elseif(count == 3) then
-			s_count = game.translate_string("st_news_manager_main_count_8")
-		elseif(count >= 4 and count < 6) then
-			s_count = game.translate_string("st_news_manager_main_count_9")
-		else
-			s_count = game.translate_string("st_news_manager_main_count_10")
-		end
-		local t = {
-			["level"] = m_level, 
-			["class"] = class,
-			["count"] = s_count,
-			["fun_a"] = game.translate_string(news_data.common["fun_a"][math.random(table.getn(news_data.common["fun_a"]))]),
-			["fun_z"] = game.translate_string(news_data.common["fun_z"][math.random(table.getn(news_data.common["fun_z"]))]),
-			["kill_seen_a"] = game.translate_string(news_data.common["kill_seen_a"][math.random(table.getn(news_data.common["kill_seen_a"]))]),
-			["kill_seen_z"] = game.translate_string(news_data.common["kill_seen_z"][math.random(table.getn(news_data.common["kill_seen_z"]))]),
-			["when_a"] = game.translate_string(news_data.common["when_a"][math.random(table.getn(news_data.common["when_a"]))]),
-			["when_z"] = game.translate_string(news_data.common["when_z"][math.random(table.getn(news_data.common["when_z"]))]),
-			["killed_a"] = game.translate_string(news_data.common["killed_a"][math.random(table.getn(news_data.common["killed_a"]))]),
-			["killed_z"] = game.translate_string(news_data.common["killed_z"][math.random(table.getn(news_data.common["killed_z"]))]),
-			["cool_a"] = game.translate_string(news_data.common["cool_a"][math.random(table.getn(news_data.common["cool_a"]))]),
-			["cool_z"] = game.translate_string(news_data.common["cool_z"][math.random(table.getn(news_data.common["cool_z"]))])						
-		}
-		local m_string = ""
-		m_string = game.translate_string(news_data.actor_seen_public_templates_group[math.random(table.getn(news_data.actor_seen_public_templates_group))])		
-		for key0, value in pairs(t) do
-			m_s = string.gsub(m_string, "%$"..key0, value)
-			m_string = m_s
-		end
-		m_s = m_string
+	if not (level_ and position and class and count) then return "" end
+	local m_level = get_point_description(level_, position)
+	if m_level == "" then return "" end
+	local s_count
+	if count == 1 then
+		s_count = ""
+	elseif count == 2 then
+		s_count = tr("st_news_manager_main_count_7")
+	elseif count == 3 then
+		s_count = tr("st_news_manager_main_count_8")
+	elseif count >= 4 and count < 6 then
+		s_count = tr("st_news_manager_main_count_9")
+	else
+		s_count = tr("st_news_manager_main_count_10")
 	end
-	return m_s
+	local m_string = tr(news_data.actor_seen_public_templates_group[math.random(#news_data.actor_seen_public_templates_group)])
+	return apply_template(m_string, {
+		["level"]       = function() return m_level end,
+		["class"]       = function() return class end,
+		["count"]       = function() return s_count end,
+		["fun_a"]       = function() return pick(news_data.common.fun_a) end,
+		["fun_z"]       = function() return pick(news_data.common.fun_z) end,
+		["kill_seen_a"] = function() return pick(news_data.common.kill_seen_a) end,
+		["kill_seen_z"] = function() return pick(news_data.common.kill_seen_z) end,
+		["when_a"]      = function() return pick(news_data.common.when_a) end,
+		["when_z"]      = function() return pick(news_data.common.when_z) end,
+		["killed_a"]    = function() return pick(news_data.common.killed_a) end,
+		["killed_z"]    = function() return pick(news_data.common.killed_z) end,
+		["cool_a"]      = function() return pick(news_data.common.cool_a) end,
+		["cool_z"]      = function() return pick(news_data.common.cool_z) end,
+	})
 end
 
+local point_cache = {}
+local point_prefix = {}
+
+local function get_points(level)
+	local cache = point_cache[level]
+	if cache then return cache end
+	cache = {}
+	local src = news_data.base_points[level]
+	if src then
+		for _, value in pairs(src) do
+			cache[#cache + 1] = {
+				pos   = vector():set(value["p"][1], value["p"][2], value["p"][3]),
+				text  = tr(value["text"]),
+				text0 = tr(value["text0"]),
+			}
+		end
+	end
+	point_cache[level] = cache
+	return cache
+end
 
 function get_point_description(level, point)
-	local m_s = ""
-	local dist = 10000
-	local angle = 0	
-	local m_tmp_str = ""
 	if (level == "l10u_bunker" or level == "l14_stancia" or level == "l14u_sarcofag" or level == "l15_generators") then
-		if (isRadarDeactivated() == false) then	return "" end
+		if (isRadarDeactivated() == false) then return "" end
 	end
-	if (level and news_data.level_name[level] ~= nil) then
-		if (news_data.level_name[level][2] ~= nil) then
-			m_tmp_str = game.translate_string(game.translate_string(news_data.level_name[level][2]).."")
+
+	local prefix = ""
+	if level then
+		prefix = point_prefix[level]
+		if prefix == nil then
+			local ln = news_data.level_name[level]
+			if ln and ln[2] then prefix = tr(ln[2]) end
+			point_prefix[level] = prefix
 		end
-	end	
-	if (level and news_data.base_points[level] and point) then
-	
-		local east = game.translate_string("st_news_manager_main_east")
-		local northeast = game.translate_string("st_news_manager_main_northeast")
-		local north = game.translate_string("st_news_manager_main_north")
-		local northwest = game.translate_string("st_news_manager_main_northwest")
-		local west = game.translate_string("st_news_manager_main_west")
-		local southwest = game.translate_string("st_news_manager_main_southwest")
-		local south = game.translate_string("st_news_manager_main_south")
-		local southeast = game.translate_string("st_news_manager_main_southeast")
-		local not_far_from = game.translate_string("st_news_manager_main_not_far_from")
-		local near = game.translate_string("st_news_manager_main_near")
-		local close_to = game.translate_string("st_news_manager_main_close_to")
-		
-		local m_str = ""
-		local m_str0 = ""
-		local m_point = nil
-		local m_dist = 0
-		local m_points = news_data.base_points[level]
-		local dx = 0
-		local dy = 0
-		local radians = 0
-		for key0, value in pairs(m_points) do
-			m_point = vector():set(value["p"][1],value["p"][2],value["p"][3])
-			if (m_point) then
-				m_dist = m_point:distance_to(point)
-				if m_dist < dist then
-					dist = m_dist
-					m_str = game.translate_string(value["text"])
-					m_str0 = game.translate_string(value["text0"])
-					dx = point.x - m_point.x
-					dy = point.z - m_point.z
-					radians = math.atan2(dy, dx)
-					if(radians) then
-						angle = radians * 57
-						if (angle < 0) then
-							angle = angle + 360
-						end
-						if (angle > 360) then
-							angle = angle - 360
-						end
-					end
-				end
+	end
+
+	if not (level and news_data.base_points[level] and point) then
+		return prefix
+	end
+
+	local points = get_points(level)
+	if #points == 0 then return prefix end
+
+	local dist = 10000
+	local angle = 0
+	local m_str = ""
+	local m_str0 = ""
+	for i = 1, #points do
+		local p = points[i]
+		local d = p.pos:distance_to(point)
+		if d < dist then
+			dist = d
+			m_str = p.text
+			m_str0 = p.text0
+			local dx = point.x - p.pos.x
+			local dy = point.z - p.pos.z
+			local radians = math.atan2(dy, dx)
+			if radians then
+				angle = radians * 57
+				if angle < 0 then angle = angle + 360 end
+				if angle > 360 then angle = angle - 360 end
 			end
 		end
-		if dist<= 20 then
-			m_s = m_tmp_str.." "..m_str0
-		elseif dist < 50 then
-			m_s = m_tmp_str.." "..near.." "..m_str
-		elseif dist < 100 then
-			m_s = m_tmp_str.." "..close_to.." "..m_str
-		else --Говорим, куда (север, юг...)
-			if (angle >= 330 or angle <= 30) then -- на востоке
-				m_s = m_tmp_str.." "..east.." "..m_str
-			elseif (angle >30 and angle <=60) then --северо-восток
-				m_s = m_tmp_str.." "..northeast.." "..m_str
-			elseif (angle >60 and angle <=120) then --север
-				m_s = m_tmp_str.." "..north.." "..m_str
-			elseif (angle >120 and angle <=150) then --северо-запад
-				m_s = m_tmp_str.." "..northwest.." "..m_str
-			elseif (angle >150 and angle <=210) then --запад
-				m_s = m_tmp_str.." "..west.." "..m_str
-			elseif (angle >210 and angle <=240) then --юго-запад
-				m_s = m_tmp_str.." "..southwest.." "..m_str
-			elseif (angle >240 and angle <= 300) then --юг
-				m_s = m_tmp_str.." "..south.." "..m_str
-			elseif (angle >300 and angle <=330) then --юго-восток
-				m_s = m_tmp_str.." "..southeast.." "..m_str
-			else
-				m_s = m_tmp_str.." "..not_far_from.." "..m_str
-			end
-		end
+	end
+
+	if dist <= 20 then
+		return prefix .. " " .. m_str0
+	elseif dist < 50 then
+		return prefix .. " " .. tr("st_news_manager_main_near") .. " " .. m_str
+	elseif dist < 100 then
+		return prefix .. " " .. tr("st_news_manager_main_close_to") .. " " .. m_str
+	end
+
+	local dir
+	if angle >= 330 or angle <= 30 then
+		dir = tr("st_news_manager_main_east")
+	elseif angle > 30 and angle <= 60 then
+		dir = tr("st_news_manager_main_northeast")
+	elseif angle > 60 and angle <= 120 then
+		dir = tr("st_news_manager_main_north")
+	elseif angle > 120 and angle <= 150 then
+		dir = tr("st_news_manager_main_northwest")
+	elseif angle > 150 and angle <= 210 then
+		dir = tr("st_news_manager_main_west")
+	elseif angle > 210 and angle <= 240 then
+		dir = tr("st_news_manager_main_southwest")
+	elseif angle > 240 and angle <= 300 then
+		dir = tr("st_news_manager_main_south")
+	elseif angle > 300 and angle <= 330 then
+		dir = tr("st_news_manager_main_southeast")
 	else
-		m_s = m_tmp_str
+		dir = tr("st_news_manager_main_not_far_from")
 	end
-	return m_s
+	return prefix .. " " .. dir .. " " .. m_str
 end
 
 function isGameObject(obj)
@@ -1534,22 +1543,28 @@ end
 function check_news()
 	-- выдать те новости, что успели собраться и сгрупироватся.
 	if table_spawned then
+		tracy.ZoneBeginN("news.spawned")
 		for k, v in pairs(table_spawned) do	
 			on_spawn_group(v.community, v.level, v.position, v.count, v.o_type)
 		end
 		_g.clear_table(table_spawned)
+		tracy.ZoneEnd()
 	end
 
 	if table_killed_by_actor then
+		tracy.ZoneBeginN("news.killed")
 		for k, v in pairs(table_killed_by_actor) do	
 			this.on_hero_seen(v.community, v.level, v.position, v.count, v.o_type)
 		end
 		_g.clear_table(table_killed_by_actor)
+		tracy.ZoneEnd()
 	end
 
 	if (timer_last_showed + timer_show_freq < get_game_minutes()) then
 		-- Пора показывать, если есть что.
+		tracy.ZoneBeginN("news.on_news")
 		news_main.on_news()
+		tracy.ZoneEnd()
 	end
 
 	spammers = {}
@@ -1584,7 +1599,7 @@ function add_spawned_object(obj)
 			s_id = obj.id
 		end	
 		-- Проверим, не фильтруется ли он по smart_terrain
-		if (news_data.smart_filters and table.getn(news_data.smart_filters)>0) then
+		if (news_data.smart_filters and #(news_data.smart_filters)>0) then
 			local m_obj = nil
 			if (obj.smart_terrain_id) then
 				m_obj = obj
@@ -1727,7 +1742,7 @@ function on_daytime()
 		if (period == "morning") then
 			-- 04:30 - 06:00 Рассвет
 			if (math.random() < prob) then
-				s_text = game.translate_string(news_data.morning_templates[math.random(table.getn(news_data.morning_templates))])
+				s_text = tr(news_data.morning_templates[math.random(#(news_data.morning_templates))])
 				local name, sname = news_main.get_strings()
 				schedule_daytime(s_text, name.." "..sname, get_weighted_delay(timer_weather, timer_weather * 5), 15, "news", "morning")
 				timer_daytime_showed = get_game_minutes()
@@ -1735,7 +1750,7 @@ function on_daytime()
 		elseif (period == "evening") then
 			-- 20:30 - 22:00 Закат
 			if (math.random() < prob) then
-				s_text = game.translate_string(news_data.evening_templates[math.random(table.getn(news_data.evening_templates))])
+				s_text = tr(news_data.evening_templates[math.random(#(news_data.evening_templates))])
 				local name, sname = news_main.get_strings()
 				schedule_daytime(s_text, name.." "..sname, get_weighted_delay(timer_weather, timer_weather * 5), 15, "news", "evening")
 				timer_daytime_showed = get_game_minutes()
@@ -1749,19 +1764,19 @@ function on_daytime()
 				local probl = tonumber(tbl.prob)
 				local base_wait = get_weighted_delay(timer_weather, timer_weather * 5)
 				if (texts) then
-					local name = game.translate_string("st_news_main_unknown_brackets")
+					local name = tr("st_news_main_unknown_brackets")
 					local i = 0
 					for k, v in pairs(texts) do
 						if (comments == nil) then
 							local name_, sname_ = news_main.get_strings()
 							name = name_.." "..sname_
 						end
-						s_text = game.translate_string(v)
+						s_text = tr(v)
 						schedule_daytime(s_text, name, base_wait + k * 2, 10, "news", "night")
 						i = i + 1
 					end
 					if (probl and comments and news_data.comments_templates[comments] and math.random() < probl) then
-						s_text = game.translate_string(news_data.comments_templates[comments][math.random(table.getn(news_data.comments_templates[comments]))])
+						s_text = tr(news_data.comments_templates[comments][math.random(#(news_data.comments_templates[comments]))])
 						local name, sname = news_main.get_strings()
 						schedule_daytime(s_text, name.." "..sname, base_wait + (i+1) * 3, 15, "news", "night")
 					end
@@ -1774,65 +1789,56 @@ end
 
 -- Видели, как ГГ что-то делал
 function on_hero_seen(community, level, position, count, o_type)
-	if (community and level and position and count and o_type and o_type > 0) then		
-		local name, sname = news_main.get_strings()
-		local s_author = name.." "..sname
-		local m_str = ""
-		local aid = nil
-		local author = get_nearest_stalker(level, position, dist_seen, 0)
-		if (author) then
-			s_author = get_npc_name(author)
-			aid = author.id
-		else
-			--if (_debug == true) then log1("on_hero_seen - skip") end
-			return
+	if not (community and level and position and count and o_type and o_type > 0) then
+		return
+	end
+	local m_str = ""
+
+	if o_type == 2 then
+		local coeff = 0.0
+		local mon = community
+		if mon == "" then return end
+		if mon == "karlik" or mon == "flesh" or mon == "dog" or mon == "pseudodog" or mon == "rat" or mon == "boar" or mon == "zombie" then
+			coeff = 0.15
+		elseif mon == "bloodsucker" or mon == "controller" or mon == "burer" or mon == "giant" or mon == "fracture" or mon == "chimera" then
+			coeff = 0.45
+		end
+		if math.random() < (prob + coeff) then
+			local author = get_nearest_stalker(level, position, dist_seen, 0)
+			if not author then return end
+			if count == 1 then
+				m_str = format_template_actor_seen(level, position, get_monster_name_by_string(mon, 4))
+			else
+				m_str = format_template_actor_seen_group(level, position, get_monster_name_by_string(mon, 6), count)
+			end
+			do_news(m_str, get_npc_name(author), math.random(timer_corpse * 5, timer_corpse * 10), 15, "news", author.id)
 		end
 
-		-- o_type = 1 - НПС
-		-- o_type = 2 - монстры
-		if(o_type == 2) then
-			local coeff = 0.0
-			local mon = community
-			if (mon == "") then return end
-			if (mon == "karlik" or mon == "flesh" or mon == "dog" or mon == "pseudodog" or mon == "rat" or mon == "boar" or mon == "zombie") then
-				coeff = 0.15
-			elseif (mon == "bloodsucker" or mon == "controller" or mon == "burer" or mon == "giant" or mon == "fracture" or mon == "chimera") then
-				coeff = 0.45				
-			end
-			local rndd = math.random()
-			if (rndd < (prob + coeff)) then
-				if (count == 1) then
-					m_str = format_template_actor_seen(level, position, get_monster_name_by_string(mon, 4))
+	elseif o_type == 1 then
+		if math.random() < prob then
+			local zz = community
+			local m_who = ""
+			if zz and news_data.community_name[zz] then
+				if zz == "actor" or zz == "trader" or zz == "ecolog" or zz == "sliznyaki" or zz == "neutral" then
+					return
+				end
+				if count == 1 then
+					m_who = tr(news_data.community_name[zz][3])
 				else
-					m_str = format_template_actor_seen_group(level, position, get_monster_name_by_string(mon, 6), count)
+					m_who = tr(news_data.community_name[zz][4])
 				end
-				do_news(m_str, s_author, math.random(timer_corpse*5, timer_corpse*10), 15, "news", aid)
 			end
-		elseif(o_type == 1) then
-			local rndds = math.random()
-			if (rndds < prob) then
-				local zz = community
-				local m_who = ""
-				if (zz and news_data.community_name[zz]) then
-					if (zz == "actor" or zz== "trader" or zz=="ecolog" or zz=="sliznyaki" or zz=="neutral") then -- это сталкер
-						return
-					end
-					if (count == 1) then
-					m_who = game.translate_string(news_data.community_name[zz][3])
-					else
-						m_who = game.translate_string(news_data.community_name[zz][4])					
-					end
-				end
-				if (m_who == "") then return end
-				if (count == 1) then
-					m_str = format_template_actor_seen(level, position, m_who)
-				else
-					m_str = format_template_actor_seen_group(level, position, m_who, count)
-				end
-				do_news(m_str, s_author, math.random(timer_corpse*5, timer_corpse*10), 15, "news", aid)
+			if m_who == "" then return end
+			local author = get_nearest_stalker(level, position, dist_seen, 0)
+			if not author then return end
+			if count == 1 then
+				m_str = format_template_actor_seen(level, position, m_who)
+			else
+				m_str = format_template_actor_seen_group(level, position, m_who, count)
 			end
+			do_news(m_str, get_npc_name(author), math.random(timer_corpse * 5, timer_corpse * 10), 15, "news", author.id)
 		end
-	end	
+	end
 end
 
 function on_wound(obj)
@@ -1843,7 +1849,7 @@ function on_wound(obj)
 				local author_id = obj.id
 				local rndw = math.random()
 				if (rndw < 0.5) then stype = "group" end
-				local stext = game.translate_string(news_data.wound_templates[stype][math.random(table.getn(news_data.wound_templates[stype]))])				
+				local stext = tr(news_data.wound_templates[stype][math.random(#(news_data.wound_templates[stype]))])
 				local m_pos = get_object_position(obj)
 				local m_level = ""
 				if (m_pos) then
@@ -1915,8 +1921,8 @@ function on_news()
 		end
 	end
 
-	if avail and table.getn(avail) > 0 then
-		for ai = 1, table.getn(avail) do
+	if avail and #(avail) > 0 then
+		for ai = 1, #(avail) do
 			local z = news_stack[avail[ai]]
 			if (z) then
 				local bAlive = false
@@ -1948,16 +1954,22 @@ function on_news()
 	local gtime = get_game_minutes()
 
 	if (gtime - timer_alife_showed > timer_alife_freq) then
+		tracy.ZoneBeginN("news.offline")
 		amk_offline_alife.offline_alife()
+		tracy.ZoneEnd()
 		timer_alife_showed = get_game_minutes()
 	end
 
 	if (gtime - timer_daytime_showed > timer_daytime_freq) then
+		tracy.ZoneBeginN("news.daytime")
 		on_daytime()
+		tracy.ZoneEnd()
 	end
 
 	if (gtime - timer_blow_showed > timer_blow_freq) then
+		tracy.ZoneBeginN("news.blow")
 		do_blow_news()
+		tracy.ZoneEnd()
 	end
 end
 
@@ -1971,7 +1983,7 @@ function do_blow_news()
 	if (hours == nil) then return end
 	if (hours < 1) then return end
 
-	local item = news_data.blowout_templates[math.random(table.getn(news_data.blowout_templates))]
+	local item = news_data.blowout_templates[math.random(#(news_data.blowout_templates))]
 	if (item == nil) then return end
 	local stext = item["text"]
 	local alive = tonumber(item["alive"])
@@ -1980,26 +1992,26 @@ function do_blow_news()
 
 	local when = ""
 	if (hours < 2) then
-		when = game.translate_string("st_news_manager_data_blowout_when_1")
+		when = tr("st_news_manager_data_blowout_when_1")
 	elseif (hours >= 2 and hours <= 4) then
-		when = game.translate_string("st_news_manager_data_blowout_when_2")
+		when = tr("st_news_manager_data_blowout_when_2")
 	elseif (hours > 4 and hours <= 8) then
-		when = game.translate_string("st_news_manager_data_blowout_when_3")
+		when = tr("st_news_manager_data_blowout_when_3")
 	else
 		local n_h = level:get_time_hours() + math.floor(hours)
-		if (n_h >= 9 and n_h < 11) then when = game.translate_string("st_news_manager_data_blowout_when_4") end
-		if (n_h >= 11 and n_h < 14) then when = game.translate_string("st_news_manager_data_blowout_when_5") end
-		if (n_h >= 14 and n_h < 18) then when = game.translate_string("st_news_manager_data_blowout_when_6") end
-		if (n_h >= 18 and n_h < 22) then when = game.translate_string("st_news_manager_data_blowout_when_7") end
-		if (n_h >= 22 and n_h < 30) then when = game.translate_string("st_news_manager_data_blowout_when_8") end
-		if (n_h >= 30 and n_h < 34) then when = game.translate_string("st_news_manager_data_blowout_when_9") end
-		if (n_h >= 34 and n_h < 38) then when = game.translate_string("st_news_manager_data_blowout_when_10") end
-		if (n_h >= 38 and n_h < 42) then when = game.translate_string("st_news_manager_data_blowout_when_11") end
-		if (n_h >= 42 and n_h < 50) then when = game.translate_string("st_news_manager_data_blowout_when_12") end
+		if (n_h >= 9 and n_h < 11) then when = tr("st_news_manager_data_blowout_when_4") end
+		if (n_h >= 11 and n_h < 14) then when = tr("st_news_manager_data_blowout_when_5") end
+		if (n_h >= 14 and n_h < 18) then when = tr("st_news_manager_data_blowout_when_6") end
+		if (n_h >= 18 and n_h < 22) then when = tr("st_news_manager_data_blowout_when_7") end
+		if (n_h >= 22 and n_h < 30) then when = tr("st_news_manager_data_blowout_when_8") end
+		if (n_h >= 30 and n_h < 34) then when = tr("st_news_manager_data_blowout_when_9") end
+		if (n_h >= 34 and n_h < 38) then when = tr("st_news_manager_data_blowout_when_10") end
+		if (n_h >= 38 and n_h < 42) then when = tr("st_news_manager_data_blowout_when_11") end
+		if (n_h >= 42 and n_h < 50) then when = tr("st_news_manager_data_blowout_when_12") end
 	end
 	if (when == "") then return end
 
-	local m_s = string.gsub(game.translate_string(stext), "%$when", when)
+	local m_s = string.gsub(tr(stext), "%$when", when)
 	local name, sname = news_main.get_strings()
 	show_news(m_s, name.." "..sname, 0, 10, "news")
 	timer_blow_showed = get_game_minutes()
@@ -2042,10 +2054,10 @@ function on_offline_stalker_death(victim_, killer_, weapon_)
 			local m_s_weapon = ""
 			if (m_o_weapon) then
 				m_s_weapon = get_weapon_type(m_o_weapon)
-				if (m_s_weapon < 5) then m_killer_str = game.translate_string("st_stalker_death_bullet") end
-				if (m_s_weapon == 6) then m_killer_str = game.translate_string("st_stalker_death_knife") end
-				if (m_s_weapon == 8) then m_killer_str = game.translate_string("st_stalker_death_burn") end
-				if (m_s_weapon == 7 or m_s_weapon == 5) then m_killer_str = game.translate_string("st_stalker_death_grenade") end
+				if (m_s_weapon < 5) then m_killer_str = tr("st_stalker_death_bullet") end
+				if (m_s_weapon == 6) then m_killer_str = tr("st_stalker_death_knife") end
+				if (m_s_weapon == 8) then m_killer_str = tr("st_stalker_death_burn") end
+				if (m_s_weapon == 7 or m_s_weapon == 5) then m_killer_str = tr("st_stalker_death_grenade") end
 			end
 			m_killer = format_death_by_weapon(weapon_)
 		elseif IsNpcOther(killer_) then
@@ -2053,19 +2065,19 @@ function on_offline_stalker_death(victim_, killer_, weapon_)
 			local m_s_weapon2 = ""
 			if (m_o_weapon2) then
 				m_s_weapon2 = get_weapon_type(m_o_weapon2)
-				if (m_s_weapon2 < 5) then m_killer_str = game.translate_string("st_stalker_death_bullet") end
-				if (m_s_weapon2 == 6) then m_killer_str = game.translate_string("st_stalker_death_knife") end
-				if (m_s_weapon2 == 8) then m_killer_str = game.translate_string("st_stalker_death_burn") end
-				if (m_s_weapon2 == 7 or m_s_weapon2 == 5) then m_killer_str = game.translate_string("st_stalker_death_grenade") end
+				if (m_s_weapon2 < 5) then m_killer_str = tr("st_stalker_death_bullet") end
+				if (m_s_weapon2 == 6) then m_killer_str = tr("st_stalker_death_knife") end
+				if (m_s_weapon2 == 8) then m_killer_str = tr("st_stalker_death_burn") end
+				if (m_s_weapon2 == 7 or m_s_weapon2 == 5) then m_killer_str = tr("st_stalker_death_grenade") end
 			end
 			m_killer = format_death_by_weapon(weapon_)
 		else
-			m_killer_str = game.translate_string("st_news_main_death_reason_unknown")
+			m_killer_str = tr("st_news_main_death_reason_unknown")
 			m_killer = ""
 			--printf("On offline stalker death - unknown killer. "..killer:name().." clsid="..get_clsid(killer))				
 		end
 	end
-	if (m_killer_str==nil or m_killer_str=="") then m_killer_str = game.translate_string("st_news_main_death_reason_unknown") end
+	if (m_killer_str==nil or m_killer_str=="") then m_killer_str = tr("st_news_main_death_reason_unknown") end
 	local m_stringsofl = ""
 	local rnds = math.random(1,2)
 	if rnds == 1 then
@@ -2074,7 +2086,7 @@ function on_offline_stalker_death(victim_, killer_, weapon_)
 		local pos = news_main.get_point_description(alife():level_name(game_graph():vertex(victim_.m_game_vertex_id):level_id()), vector():set(victim_.position.x,victim_.position.y,victim_.position.z))
 		m_stringsofl = m_name..", "..pos..", "..m_killer_str.."."
 	end
-	do_news(m_stringsofl, game.translate_string("st_stalker_death"), math.random(timer_stalker_death, timer_stalker_death * 5), 10, "death") 
+	do_news(m_stringsofl, tr("st_stalker_death"), math.random(timer_stalker_death, timer_stalker_death * 5), 10, "death") 
 
 	if (math.random() < prob) then
 		local name, sname = news_main.get_strings()
@@ -2234,7 +2246,7 @@ function on_offline_trade(npc, item)
 
 	if (npc and item and math.random() < 0.25) then
 		local m_from = get_npc_name(npc)
-		local m_str = game.translate_string(news_data.trade_templates[math.random(table.getn(news_data.trade_templates))])
+		local m_str = tr(news_data.trade_templates[math.random(#(news_data.trade_templates))])
 		local m_level = get_point_description(get_object_levelname(npc), get_object_position(npc))
 		if (m_level == "") then return end		
 		local m_title = get_object_name(item)
@@ -2255,7 +2267,7 @@ function on_find_artefact(npc, item)
 	if (npc and item) then
 		--log1(" чувак  "..npc:name().." нашёл арт "..item:name().." ") 
 		local m_from = get_npc_name(npc)
-		local m_str = game.translate_string(news_data.art_templates[math.random(table.getn(news_data.art_templates))])
+		local m_str = tr(news_data.art_templates[math.random(#(news_data.art_templates))])
 		local m_level = get_point_description(get_object_levelname(npc), get_object_position(npc))
 		if (m_level == "") then return end		
 		local m_title = get_object_name(item)
@@ -2275,7 +2287,7 @@ end
 function on_document_find(npc, item)
 	if (npc and item) then
 		local m_from = get_npc_name(npc)
-		local m_str = game.translate_string(news_data.docs_templates[math.random(table.getn(news_data.docs_templates))])
+		local m_str = tr(news_data.docs_templates[math.random(#(news_data.docs_templates))])
 		local m_level = get_point_description(get_object_levelname(npc), get_object_position(npc))
 		if (m_level == "") then return end		
 		local m_title = get_object_name(item)
@@ -2310,7 +2322,7 @@ function on_find_weapon(npc, item)
 	if (npc and item) then
 		--log1(""чувак  "..npc:name().." нашёл оружие "..item:name().."") 
 		local m_from = get_npc_name(npc)
-		local m_str = game.translate_string(news_data.weapons_templates[math.random(table.getn(news_data.weapons_templates))])
+		local m_str = tr(news_data.weapons_templates[math.random(#(news_data.weapons_templates))])
 		local m_level = get_point_description(get_object_levelname(npc), get_object_position(npc))
 		if (m_level == "") then return end	
 		local m_title = get_object_name(item)
@@ -2349,7 +2361,7 @@ function get_nearest_stalker(level, point, dist_max, dist_min)
 	local min_dist = 1000000
 	if (dist_max == nil or dist_max == 0) then dist_max = dist_seen end
 	if (dist_min == nil) then dist_min = 0 end
-	if (map and point and amk_offline_alife.off_npcs[map] and amk_offline_alife.off_npcs[map].stalkers and table.getn(amk_offline_alife.off_npcs[map].stalkers) > 0) then
+	if (map and point and amk_offline_alife.off_npcs[map] and amk_offline_alife.off_npcs[map].stalkers and #(amk_offline_alife.off_npcs[map].stalkers) > 0) then
 		for k, v in pairs(amk_offline_alife.off_npcs[map].stalkers) do
 			if v then
 				local stalker = alife():object(v.id)
@@ -2366,7 +2378,7 @@ function get_nearest_stalker(level, point, dist_max, dist_min)
 									if (s_dist <= dist_max and s_dist >= dist_min and s_dist < min_dist) then
 										-- А не спамил ли он в последнее время?
 										local b_ok = true
-										if (spammers and table.getn(spammers) > 0) then
+										if (spammers and #(spammers) > 0) then
 											local sn = get_npc_name(stalker)
 											if (sn ~= "" and sn ~= nil) then
 												for sk, sv in pairs(spammers) do

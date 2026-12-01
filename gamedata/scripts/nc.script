@@ -84,7 +84,7 @@ function str_explode(div,str,clear)
 			else
 				table.insert( t, string.sub(str, 1, cpt-1) )
 			end
-			str = string.sub( str, cpt+string.len(div) )
+			str = string.sub( str, cpt+#(div) )
 			cpt = string.find (str, div, 1, true)
 		until cpt==nil
 	end
@@ -160,7 +160,7 @@ function readvu8uN(packet,n)
 end
 
 function writevu8uN(pk,v)
-	local len=table.getn(v)
+	local len=#(v)
 	for i=1,len,1 do
 		pk:w_u8(v[i])
 	end
@@ -194,7 +194,7 @@ function readvu32u16(packet)
 end
 
 function writevu32u8(pk,v)
-	local len=table.getn(v)
+	local len=#(v)
 	pk:w_s32(len)
 	for i=1,len,1 do
 		pk:w_u8(v[i])
@@ -209,7 +209,7 @@ function writevu8u8(pk,v)
 end
 
 function writevu32u16(pk,v)
-	local len=table.getn(v)
+	local len=#(v)
 	pk:w_s32(len)
 	for i=1,len,1 do
 		pk:w_u16(v[i])
@@ -956,8 +956,8 @@ function parse_shape_packet(t,stpk,uppk)
 end
 
 function fill_shape_packet(t,stpk,updpk)
-	stpk:w_u8(table.getn(t.shapes))
-	for i=1,table.getn(t.shapes) do
+	stpk:w_u8(#(t.shapes))
+	for i=1,#(t.shapes) do
 		stpk:w_u8(t.shapes[i].shtype)
 		if t.shapes[i].shtype == 0 then
 			stpk:w_vec3(t.shapes[i].center)
@@ -1126,7 +1126,7 @@ function parse_new(str,idx)
   idx=idx or 1
   while true do
     local key,value
-    if idx>string.len(str) then
+    if idx>#(str) then
       return ret,idx
     end
     vtype,idx=get_byte(str,idx)
@@ -1160,8 +1160,8 @@ function get_byte(str,idx)
 end
 
 function get_string(str,idx)
-  local idx1=string.len(str)+1
-  for i=idx,string.len(str),1 do
+  local idx1=#(str)+1
+  for i=idx,#(str),1 do
     if string.byte(string.sub(str,i,i))<32 then
       idx1=i
       break
@@ -1274,7 +1274,7 @@ function r_2nums( spawn_ini, section, line, def1, def2 )
 	if spawn_ini:line_exist( section, line ) then
 		-- если default-ов больше, чем значений в ini, то забить недостающие последним значением из ini
 		local t = utils.parse_names( spawn_ini:r_string( section, line ) )
-		local n = table.getn( t )
+		local n = #( t )
 
 		if n == 0 then
 			return def1, def2

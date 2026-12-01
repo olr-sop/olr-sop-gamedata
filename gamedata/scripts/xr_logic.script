@@ -116,6 +116,17 @@ function generic_scheme_overrides(npc)
 --	section - имя секции logic
 --	gulag_name - имя гулага, если скрипт включается гулагом, а не биндером
 --]]
+local ini_file_cache = {}
+
+local function get_ini(filename)
+	local ini = ini_file_cache[filename]
+	if ini == nil then
+		ini = ini_file(filename)
+		ini_file_cache[filename] = ini
+	end
+	return ini
+end
+
 function configure_schemes(npc, ini, ini_filename, stype, section_logic, gulag_name)
 	--log1(string.format("DEBUG: configure_schemes: npc:id()=%s", tostring(npc:id())))
 	--log1(string.format("DEBUG: configure_schemes: npc:name()=%s", tostring(npc:name())))
@@ -151,7 +162,7 @@ function configure_schemes(npc, ini, ini_filename, stype, section_logic, gulag_n
 			--log1(string.format("_bp: enable_scripts: object '%s' has external configuration file '%s'", npc:name(), filename))
 			-- Рекурсивно обработать конфигурационный файл, на который ссылается поле cfg
 			actual_ini_filename = filename
-			actual_ini = ini_file(filename)
+			actual_ini = get_ini(filename)
 			return configure_schemes(npc, actual_ini, actual_ini_filename, stype, section_logic, gulag_name)
 			--[[
 			if actual_ini:line_count(section_logic) == 0 then
@@ -222,8 +233,10 @@ function disable_generic_schemes(npc, stype)
 	if stype == modules.stype_stalker then
 		xr_combat.disable_scheme(npc, "combat")
 
-		-- reg callback
-		core.tc("logic_disable_schemes", npc, stype)
+		-- OLR: явное выключение общих схем (бывшая регистрация в core).
+		if xrs_ladder then xrs_ladder.disable_scheme(npc, "ai_ladders") end
+		if xrs_trade then xrs_trade.disable_scheme(npc, "trader") end
+		if olr_ai_hideout then olr_ai_hideout.disable_scheme(npc, "olr_hideout") end
 			
 
 		xr_use.disable_scheme(npc, "use")
@@ -253,8 +266,9 @@ function enable_generic_schemes(ini, npc, stype, section)
 		xr_danger.set_danger(npc, ini, "danger", "danger")
 
 
-		-- reg callback
-		core.tc("logic_enable_schemes", ini, npc, stype, section)
+		-- OLR: явное включение общих схем (бывшая регистрация в core).
+		if xrs_ladder then xrs_ladder.set_scheme(ini, npc, "ai_ladders", "ai_ladders") end
+		if xrs_trade then xrs_trade.set_scheme(ini, npc, "trader", "trader") end
 
 
 		local combat_section = utils.cfg_get_string(ini, section, "on_combat", npc, false, "")
@@ -304,6 +318,10 @@ function enable_generic_schemes(ini, npc, stype, section)
 			printf("combat_ignore_section= '%s'", combat_ignore_section )
 			xr_combat_ignore.set_combat_ignore_checker(npc, ini, "combat_ignore", combat_ignore_section)
 		end
+
+		-- OLR: укрытие включаем ПОСЛЕ combat_ignore, чтобы его enemy-callback
+		-- стоял последним и не был перетёрт (см. enemy_callback в olr_ai_hideout).
+		if olr_ai_hideout then olr_ai_hideout.set_scheme(ini, npc, "olr_hideout", "olr_hideout") end
 
                 if olr_ai_corpse_detection then
                         olr_ai_corpse_detection.set_scheme(npc,ini,"ai_corpse_detection","ai_corpse_detection")
@@ -528,12 +546,26 @@ function issue_event(npc, st, event_fn, ...)
 		return
 	end
 
+	local __scope = "issue." .. tostring(event_fn)
+	local __st = db.storage[npc:id()]
+	if __st then
+		__scope = __scope .. "." .. tostring(__st.active_scheme or "none")
+	end
+
 	local activation_count = 0
 	local action_ptr, is_active = 0, 0
 
 	for action_ptr, is_active in pairs(st.actions) do
 		if is_active and action_ptr[event_fn] then
+			tracy.ZoneBeginN(__scope)
+			tracy.ZoneText(npc:name())
+			local __tracy_t0 = time_global_async()
 			action_ptr[event_fn](action_ptr, ...)
+			local __tracy_dt = time_global_async() - __tracy_t0
+			if __tracy_dt >= 2 then
+				tracy.Message(string.format("%s %s: %d ms", __scope, npc:name(), __tracy_dt))
+			end
+			tracy.ZoneEnd()
 			activation_count = activation_count + 1
 		end
 	end
@@ -698,29 +730,30 @@ function try_switch_to_another_section(npc, st, actor)
 	local switched = false
 	for n, c in pairs(l) do
 		--printf("_bp: %d: %s", time_global(), c.name)
-		if cond_name(c.name, "on_actor_dist_le") then
+		local cname = c.base_name or string.gsub(c.name, "%d+$", "")
+		if cname == "on_actor_dist_le" then
 			--printf("_bp: dist=%d (need <= %d), see_actor: %s", distance_between(actor, npc), c.v1, utils.to_str(see_actor(npc)))
 			if see_actor(npc) and distance_between(actor, npc) <= c.v1 then
 				--printf("_bp: conditions met")
 				switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
 			end
-		elseif cond_name(c.name, "on_actor_dist_le_nvis") then
+		elseif cname == "on_actor_dist_le_nvis" then
 			if distance_between(actor, npc) <= c.v1 then
 				switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
 			end
-		elseif cond_name(c.name, "on_actor_dist_ge") then
+		elseif cname == "on_actor_dist_ge" then
 			--printf("_bp: dist=%d (need <= %d), see_actor: %s", distance_between(actor, npc), c.v1, utils.to_str(see_actor(npc)))
 			-- ТУТ УМЫШЛЕННО >, А НЕ >=, потому что оно составляет пару с on_actor_dist_le, где <=
 			if see_actor(npc) and distance_between(actor, npc) > c.v1 then
 				--printf("_bp: conditions met")
 				switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
 			end
-		elseif cond_name(c.name, "on_actor_dist_ge_nvis") then
+		elseif cname == "on_actor_dist_ge_nvis" then
 			-- ТУТ УМЫШЛЕННО >, А НЕ >=, потому что оно составляет пару с on_actor_dist_le_nvis, где <=
 			if distance_between(actor, npc) > c.v1 then
 				switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
 			end
-		elseif cond_name(c.name, "on_signal") then
+		elseif cname == "on_signal" then
 			--printf("_bp: on_signal (c.v1 = %s)", c.v1)
 			if st.signals and st.signals[c.v1] then
 			    printf("_bp: on_signal (c.v1 = %s) signalled [%s]", c.v1, npc:name())
@@ -728,42 +761,42 @@ function try_switch_to_another_section(npc, st, actor)
 				switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
 			end
 		-- FIXME: не дублировать тут имена, оставить один on_info, но добавлять несколько его экземпляров в список
-		elseif cond_name(c.name, "on_info") then
+		elseif cname == "on_info" then
 			switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
-		elseif cond_name(c.name, "on_timer") then
+		elseif cname == "on_timer" then
 			printf("_bp: on_timer: %d >= %d", time_global(), db.storage[npc_id].activation_time + c.v1)
 			if time_global() >= db.storage[npc_id].activation_time + c.v1 then
 				switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
 			end
 
 		-- GAMETIME added by Stohe.
-		elseif cond_name(c.name, "on_game_timer") then
+		elseif cname == "on_game_timer" then
 			if  game.get_game_time():diffSec(db.storage[npc_id].activation_game_time) >= c.v1 then
 				switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
 			end
 
-		elseif cond_name(c.name, "on_actor_in_zone") then
+		elseif cname == "on_actor_in_zone" then
 			if utils.npc_in_zone(actor, db.zone_by_name[c.v1]) then
 				switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
 			end
-		elseif cond_name(c.name, "on_actor_not_in_zone") then
+		elseif cname == "on_actor_not_in_zone" then
 			if not utils.npc_in_zone(actor, db.zone_by_name[c.v1]) then
 				switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
 			end
-		elseif cond_name(c.name, "on_npc_in_zone") then
+		elseif cname == "on_npc_in_zone" then
 			if utils.npc_in_zone(level.object_by_id(c.npc_id), db.zone_by_name[c.v2]) then
 				switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
 			end
-		elseif cond_name(c.name, "on_npc_not_in_zone") then
+		elseif cname == "on_npc_not_in_zone" then
 			if not utils.npc_in_zone(level.object_by_id(c.npc_id), db.zone_by_name[c.v2]) then
 				switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
 			end
-		elseif cond_name(c.name, "on_actor_inside") then
+		elseif cname == "on_actor_inside" then
 			if utils.npc_in_zone(actor, npc) then
 --				printf("_bp: TRUE")
 				switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
 			end
-		elseif cond_name(c.name, "on_actor_outside") then
+		elseif cname == "on_actor_outside" then
 			if not utils.npc_in_zone(actor, npc) then
 				switched = switch_to_section(npc, st, pick_section_from_condlist(actor, npc, c.condlist))
 			end
@@ -894,7 +927,19 @@ end
 --   1 = { infop_check = { 1 = {"infop1" = true} }, infop_set = { 1 = {"infop2" = false } }, section = "section1" },
 --   2 = { infop_check = { 1 = {"infop3" = true}, 2 = {"infop4" = false} }, infop_set = {}, section = "section2" },
 -- }
+-- Parsed condlists depend only on src. Callers must treat the returned table
+-- as read-only; pick_section_from_condlist only reads infop_check/infop_set.
+local condlist_cache = {}
+
 function parse_condlist(npc, section, field, src)
+	if src == nil then
+		return nil
+	end
+	local cached = condlist_cache[src]
+	if cached ~= nil then
+		return cached
+	end
+
 	local ssub = string.sub
 	local lst = {}
 
@@ -955,6 +1000,7 @@ function parse_condlist(npc, section, field, src)
 		n = n + 1
 	end
 
+	condlist_cache[src] = lst
 	return lst
 end
 
@@ -972,6 +1018,7 @@ function cfg_get_number_and_condlist(ini, section, field, npc)
 	local t = {}
 
 	t.name = field
+	t.base_name = string.gsub(field, "%d+$", "")
 	t.v1 = tonumber(par[1])
 	t.condlist = parse_condlist(npc, section, field, par[2])
 
@@ -992,6 +1039,7 @@ function cfg_get_string_and_condlist(ini, section, field, npc)
 	local t = {}
 
 	t.name = field
+	t.base_name = string.gsub(field, "%d+$", "")
 	t.v1 = par[1]
 	t.condlist = parse_condlist(npc, section, field, par[2])
 
@@ -1012,6 +1060,7 @@ function cfg_get_two_strings_and_condlist(ini, section, field, npc)
 	local t = {}
 
 	t.name = field
+	t.base_name = string.gsub(field, "%d+$", "")
 	t.v1 = par[1]
 	t.v2 = par[2]
 	t.condlist = parse_condlist(npc, section, field, par[3])
@@ -1033,6 +1082,7 @@ function cfg_get_condlist(ini, section, field, npc)
 	local t = {}
 
 	t.name = field
+	t.base_name = string.gsub(field, "%d+$", "")
 	t.condlist = parse_condlist(npc, section, field, par[1])
 
 	return t
@@ -1210,17 +1260,22 @@ end
 function pstor_store(obj, varname, val)
 	if not obj then return end
 	local npc_id = obj:id()
-	if db.storage[npc_id].pstor == nil then
-		db.storage[npc_id].pstor = {}
+	local st = db.storage[npc_id]
+	local pstor = st.pstor
+	if pstor == nil then
+		pstor = {}
+		st.pstor = pstor
 		--log1("# [INFO] xr_logic pstor_store: initialized pstor for "..obj:name().." (id: "..npc_id..")")
 	end
 	local tv = type(val)
-	if not pstor_is_registered_type(tv) then
+	if tv == "number" or tv == "string" or tv == "boolean" then
+		if pstor[varname] ~= val then
+			pstor[varname] = val
+		end
+		--log1("# [INFO] xr_logic pstor_store: stored successfully - object: "..obj:name().." (id: "..npc_id.."), var: "..varname..", value: "..tostring(val)..", type: "..tv)
+	else
 		log1("! [ERROR] xr_logic pstor_store: not registered type encountered - write cancelled - "..obj:name().." (id: "..npc_id.."), var: " ..tostring(varname)..", value: "..tostring(val)..", type: "..tv)
 		abort("! [ERROR] xr_logic pstor_store: not registered type encountered - write cancelled - "..obj:name())
-	else
-		db.storage[npc_id].pstor[varname] = val
-		--log1("# [INFO] xr_logic pstor_store: stored successfully - object: "..obj:name().." (id: "..npc_id.."), var: "..varname..", value: "..tostring(val)..", type: "..tv)
 	end
 end
 
@@ -1445,14 +1500,14 @@ function get_customdata_or_ini_file(npc, filename)
 		if ini then
 			return ini
 		else
-			return ini_file([[scripts\dummy.ltx]])
+			return get_ini([[scripts\dummy.ltx]])
 		end
 	elseif string.find( filename, "*" ) == 1 then
 		-- динамический ltx
 		local p = string.find( filename, "*", 2 )
 		return gulag_tasks.loadLtx( string.sub(filename, 2, p-1), string.sub(filename, p+1) )
 	else
-		return ini_file(filename)
+		return get_ini(filename)
 	end
 end
 

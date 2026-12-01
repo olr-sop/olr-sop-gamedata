@@ -3,6 +3,7 @@ function snd_source:__init (obj, storage)
 	self.object = obj
 	self.st	= storage
 	self.destructed = false
+	self.__tracy_name = "ph_sound " .. obj:name()
 end
 function snd_source:reset_scheme(loading)
 	self.last_update = 0
@@ -16,7 +17,7 @@ function snd_source:reset_scheme(loading)
     if loading == false then
 	   self.destructed = false
 	else
-	   self.destructed = xr_logic.pstor_retrieve (self.object, "destr")
+	   self.destructed = xr_logic.pstor_retrieve (self.object, "destr", false)
 	end   
 end
 
@@ -48,7 +49,13 @@ function snd_source:update(delta)
   local dev = device()
     if self.destructed == true then return end
 
-	if xr_logic.try_switch_to_another_section (self.object, self.st, db.actor) then
+	tracy.ZoneBeginN("ph_sound.switch")
+	local switched = xr_logic.try_switch_to_another_section (self.object, self.st, db.actor)
+	if switched then
+		tracy.ZoneText(self.__tracy_name)
+	end
+	tracy.ZoneEnd()
+	if switched then
 		return
 	end
 
@@ -60,6 +67,8 @@ function snd_source:update(delta)
     if self.st.sound_set == true then
         self.st.sound_set = false
 
+		tracy.ZoneBeginN("ph_sound.get")
+		tracy.ZoneText(self.__tracy_name .. " " .. tostring(self.st.theme))
 		if self.st.random then
 			self.played_sound = xr_sound.get_sound_object(self.st.theme, "random", false)
 		elseif self.st.looped then
@@ -67,9 +76,12 @@ function snd_source:update(delta)
 		else
 			self.played_sound = xr_sound.get_sound_object(self.st.theme, "seq", false)
 		end
+		tracy.ZoneEnd()
 
 		if self.played_sound ~= nil then
+			tracy.ZoneBeginN("ph_sound.play")
 			self.played_sound:play_at_pos (self.object, self.object:position ())
+			tracy.ZoneEnd()
 			if self.st.subtitles ~= nil and self.st.subtitles ~= "" then
 				game_subtitles.start_scene(self.st.subtitles)
 			end
@@ -103,7 +115,9 @@ function snd_source:update(delta)
 			end 
 			self.first_sound = false
 		else
+			tracy.ZoneBeginN("ph_sound.pos")
 			self.played_sound:set_position (self.object:position ())
+			tracy.ZoneEnd()
 		end
 	end       
 end

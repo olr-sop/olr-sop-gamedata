@@ -180,6 +180,10 @@ function Cmeet_manager:__init(npc, storage)
   self.startdialog = nil
 end
 function Cmeet_manager:update()
+  local talking = self.npc:is_talking()
+  local npc_pos = self.npc:position()
+  local actor_pos = db.actor:position()
+  self.active_item = db.actor:active_item()
   -- стартовый диалог
   if self.a.meet_dialog ~= nil then     
     local tmp = xr_logic.pick_section_from_condlist(db.actor, self.npc, self.a.meet_dialog)
@@ -198,22 +202,23 @@ function Cmeet_manager:update()
     end
   end
       
-  self:process_use()
-  if self.a.precond == "usability" and not self.npc:is_talking() then
+  self:process_use(talking, npc_pos, actor_pos)
+  talking = self.npc:is_talking()
+  if self.a.precond == "usability" and not talking then
     self.state = "nil"
     self.sound = "nil"
     return
   end
-  if self.a.precond == "visibility" and not self.npc:see(db.actor) and not self.npc:is_talking() then
+  if self.a.precond == "visibility" and not self.npc:see(db.actor) and not talking then
     self.state = "nil"
     self.sound = "nil"
     return
   end
   
-  if self.npc:is_talking() then
+  if talking then
     self.dist = 0
   else
-    self.dist = self.npc:position():distance_to(db.actor:position())
+    self.dist = npc_pos:distance_to(actor_pos)
   end
   
   self.victim = self:process_victim()
@@ -225,11 +230,7 @@ function Cmeet_manager:update()
     end
     self.state,self.sound = self.state_zone,self.sound_zone
   else
-    self.state,self.sound = self:process_meet()
-  end
-  -- Если актер говорит, и говорит не с нами, то мы не должны говорить звуков.
-  if db.actor:is_talking() and not self.npc:is_talking() then
-    --self.sound = "nil"
+    self.state,self.sound = self:process_meet(talking)
   end
   -- printf("MEET [%s], state: [%s], sound: [%s]", self.npc:name(), tostring(self.state), tostring(self.sound))
 end
@@ -250,11 +251,10 @@ function Cmeet_manager:process_zone()
   end
   return "nil","nil"
 end
-function Cmeet_manager:process_meet()
+function Cmeet_manager:process_meet(is_talking)
   local tostr = tostring
   local key
-  local is_talking = self.npc:is_talking()
-	if isWeapon(db.actor:active_item())	and
+	if isWeapon(self.active_item)	and
        self.npc:relation(db.actor) ~= game_object.friend
     then
     key = self:get_key_from_distance(self.a.meet_state_wpn)
@@ -295,7 +295,7 @@ function Cmeet_manager:process_meet()
 end
 function Cmeet_manager:process_victim()
   local key
-  if isWeapon(db.actor:active_item()) then
+  if isWeapon(self.active_item) then
     key = self:get_key_from_distance(self.a.victim_wpn)
     if key ~= nil then
       return tostring(xr_logic.pick_section_from_condlist(db.actor, self.npc, self.a.victim_wpn[key].state))
@@ -327,8 +327,7 @@ function Cmeet_manager:get_key_from_zone(t)
   end
   return nil
 end
-function Cmeet_manager:process_use()
-  local is_talking = self.npc:is_talking()
+function Cmeet_manager:process_use(is_talking, npc_pos, actor_pos)
 --  printf("MM1 %s %s", self.npc:name(), tostring(is_talking))
   -- запрещаем юзать спящих
   if xr_sleeper.is_npc_asleep(self.npc) then
@@ -342,7 +341,7 @@ function Cmeet_manager:process_use()
   
   local t
 	if olr_pda.is_not_pda_dialog() then
-		if isWeapon(db.actor:active_item()) then
+		if isWeapon(self.active_item) then
 			t = xr_logic.pick_section_from_condlist(db.actor, self.npc, self.a.use_wpn)
 			if t == "false" then
 			self.disable_talk_weapon = true
@@ -353,7 +352,7 @@ function Cmeet_manager:process_use()
 		end 
 		-- проверка по дистанции
 		--  printf("MM2 %s %s", self.npc:name(), tostring(t))
-		if (is_talking and self.npc:position():distance_to_sqr(db.actor:position()) > 9) and
+		if (is_talking and npc_pos:distance_to_sqr(actor_pos) > 9) and
 			t ~= "self"
 		then
 			--log1(string.format("MM3 %s stop talk", self.npc:name()))

@@ -42,7 +42,9 @@ function se_stalker:get_ini()
 		self.ini_initialized = true
 
 		if self.ini:section_exist("spawner") then
-			self.spawner = xr_logic.parse_condlist(db.actor, "spawner", "cond", self.ini:r_string("spawner", "cond"))
+			-- db.actor is nil before the actor spawns; parse_condlist only uses
+			-- npc for the syntax-error message, so the proxy is a safe context.
+			self.spawner = xr_logic.parse_condlist(db.actor_proxy, "spawner", "cond", self.ini:r_string("spawner", "cond"))
 		end
 	end
 end
@@ -60,8 +62,9 @@ function se_stalker:can_switch_offline()
 	if self.force_offline then
 		can_be_offline = true
 	else	
-		if self:get_job_online() ~= nil then
-			can_be_offline = not self:get_job_online()
+		local job = self:get_job_online()
+		if job ~= nil then
+			can_be_offline = not job
 		else
 			can_be_offline = cse_alife_human_stalker.can_switch_offline(self)
 		end
@@ -79,8 +82,9 @@ function se_stalker:can_switch_online()
 		return false
 	end
 
-	if self:get_job_online() ~= nil then
-		return self:get_job_online()
+	local job = self:get_job_online()
+	if job ~= nil then
+		return job
 	end
 
 	if self.ini == nil or self.spawner == nil then

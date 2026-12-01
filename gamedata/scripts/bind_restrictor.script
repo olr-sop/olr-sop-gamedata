@@ -8,10 +8,65 @@ Space restrictor binder
 
 local updatable_binders = {}    -- биндеры, которые требуют обновлений (update)
 
-function actor_update(delta)
-	for i, v in pairs(updatable_binders) do
-		v:actor_update(delta)
+-- Near restrictors run every pass; far ones are updated by a bounded
+-- round-robin. Space restrictors are static, so the position can be cached.
+local updatable_list = nil
+local update_index = 1
+local NEAR_RADIUS_SQR = 60 * 60
+local FAR_BUDGET = 24
+
+local function get_updatable_list()
+	if updatable_list == nil then
+		updatable_list = {}
+		for _, v in pairs(updatable_binders) do
+			updatable_list[#updatable_list + 1] = v
+		end
 	end
+	return updatable_list
+end
+
+function actor_update(delta)
+	tracy.ZoneBeginN("restrictor.loop")
+	local list = get_updatable_list()
+	local n = #list
+	if n == 0 or not db.actor then
+		tracy.ZoneEnd()
+		return
+	end
+	local actor_pos = db.actor:position()
+
+	-- nearby triggers must react on every pass
+	for i = 1, n do
+		local v = list[i]
+		local pos = v.restrictor_pos
+		if pos and pos:distance_to_sqr(actor_pos) <= NEAR_RADIUS_SQR then
+			tracy.ZoneBeginN("restrictor.one")
+			tracy.ZoneText(v.__tracy_name or "restrictor")
+			v:actor_update(delta)
+			tracy.ZoneEnd()
+		end
+	end
+
+	-- far triggers: spread the work so one pass cannot spike
+	local done = 0
+	local checked = 0
+	while checked < n and done < FAR_BUDGET do
+		if update_index > n then
+			update_index = 1
+		end
+		local v = list[update_index]
+		update_index = update_index + 1
+		checked = checked + 1
+		local pos = v.restrictor_pos
+		if not pos or pos:distance_to_sqr(actor_pos) > NEAR_RADIUS_SQR then
+			tracy.ZoneBeginN("restrictor.one")
+			tracy.ZoneText(v.__tracy_name or "restrictor")
+			v:actor_update(delta)
+			tracy.ZoneEnd()
+			done = done + 1
+		end
+	end
+	tracy.ZoneEnd()
 end
 
 function bind( obj )
@@ -26,6 +81,7 @@ class "restrictor_binder" ( object_binder )
 function restrictor_binder:__init(obj, char_ini) super(obj)
 	self.initialized = false
 	self.loaded = false
+	self.__tracy_name = "restrictor " .. obj:name()
 end
 
 function restrictor_binder:reload(section)
@@ -38,6 +94,7 @@ function restrictor_binder:reinit()
 	db.storage[self.object:id()] = { }
 
 	self.st = db.storage[self.object:id()]
+	self.restrictor_pos = self.object:position()
 end
 
 function restrictor_binder:net_spawn(data)
@@ -47,13 +104,16 @@ function restrictor_binder:net_spawn(data)
 
 	db.add_zone( self.object )
 
-	core.tc("restrictor_net_spawn", self)
+	self.restrictor_pos = self.object:position()
+
+	if xrs_ladder then xrs_ladder.add_ladders(self) end
 
 	-- Не регистрироваться на апдейты, если у объекта в customdata
 	-- нет секции logic вообще.
 	local char_ini = xr_logic.get_customdata_or_ini_file(self.object, "<customdata>")
 	if char_ini:section_exist("logic") then
 		updatable_binders[self.object:id()] = self
+		updatable_list = nil
 	end
 
 	return true
@@ -68,6 +128,7 @@ function restrictor_binder:net_destroy()
 	db.del_zone( self.object )
 
 	updatable_binders[self.object:id()] = nil
+	updatable_list = nil
 
 	db.storage[self.object:id()] = nil
 

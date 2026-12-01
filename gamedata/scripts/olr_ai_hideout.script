@@ -114,9 +114,9 @@ local hold_check_ms  = 10000  -- реальных мс между проверками игрового таймера
 -- run — оружие за спиной, rush — в руках, sprint — в руках + паника.
 local run_states = { "run", "rush", "sprint" }
 
--- м, дальше этого расстояния враг забывается во время выброса (enemy_callback).
--- На NPC из olr_protected не действует — они выброс "не замечают".
-local forget_dist = 130.0
+-- После выброса: сколько секунд не брать врагов в цель (кулдаун боя).
+local post_surge_ignore      = 60
+local post_surge_until       = nil
 
 -- "a, b, c" -> { "a", "b", "c" }; nil, если список пуст.
 local function parse_names(s)
@@ -127,8 +127,7 @@ local function parse_names(s)
 	return t
 end
 
--- Чтение конфига (идемпотентно). Вызывается из init() и точек входа — на
--- случай перезагрузки скриптов раньше core_init.
+-- Чтение конфига (идемпотентно). Вызывается из add_to_binder и evaluate.
 local settings_loaded = false
 local function load_settings()
 	if settings_loaded then return end
@@ -162,7 +161,7 @@ local function load_settings()
 	hold_sec_min     = gn("hold_sec_min", hold_sec_min)
 	hold_sec_max     = gn("hold_sec_max", hold_sec_max)
 	hold_check_ms    = gn("hold_check_ms", hold_check_ms)
-	forget_dist      = gn("forget_dist", forget_dist)
+	post_surge_ignore = gn("post_surge_ignore", post_surge_ignore)
 
 	local hs = parse_names(gs("hold_states"))
 	if hs ~= nil then hold_states = hs end
@@ -757,7 +756,9 @@ local function surge_phase()
 	-- finalize, поэтому чистим таблицы целиком, а не по одному.
 	if phase_cache == 0 and prev > 0 then
 		claims_reset()
-		dbg("выброс кончился: занятость укрытий сброшена")
+		local now = time_global()
+		post_surge_until = now + post_surge_ignore * 1000
+		dbg("выброс кончился: занятость сброшена, кулдаун боя %s c", post_surge_ignore)
 	end
 
 	return phase_cache
@@ -1191,14 +1192,14 @@ function evaluator_olr_hideout:evaluate()
 	local npc = self.object
 	if npc == nil then return false end
 
-	-- самый дешёвый ранний выход: вне выброса стоит одно чтение поля
-	local m = get_mgr()
-	if m == nil then return false end
-
 	-- Исключение по olr_protected — ДИНАМИЧЕСКОЕ (защита снимается
 	-- инфопорцией), поэтому проверяем в evaluate, а не const(false) в binder;
 	-- аналог can_work() в olr_ai_gather_items / olr_ai_corpse_detection.
 	if olr_protected.is_no_offline_alife_obj(npc:name()) then return false end
+
+	-- самый дешёвый ранний выход: вне выброса стоит одно чтение поля
+	local m = get_mgr()
+	if m == nil then return false end
 
 	-- разогрев кэша зон (идёт и вне выброса): по одной зоне за вызов
 	precompute_step(m)
@@ -1236,16 +1237,15 @@ end
 -- Враг не должен удерживать NPC в бою, пока идёт выброс.
 -- Механизм из NLC7 blowout_scheme.script (функция ecall) и
 -- SIMBION-SHOC m_ai_blowout.script:600-616.
--- Вне выброса ведём себя как обычно, поэтому гейт по surge_phase.
--- Цепочка к combat_ignore обязательна: xr_combat_ignore.script:94
--- тоже ставит set_enemy_callback и перетрёт наш.
--- forget_dist — настройка [olr_ai_hideout] (см. load_settings), НЕ local здесь.
+-- Во время выброса и короткой паузы после него NPC не берёт врагов вообще:
+-- враги в одном укрытии тоже не должны начать бой. Цепочка к combat_ignore
+-- работает в мирное время.
 local function enemy_callback(_, npc, enemy)
 	local st = db.storage[npc:id()]
 	-- Защищённые olr_protected NPC "не замечают" выброс: врагов не забывают.
-	if st ~= nil and surge_phase() >= 1
-	and not olr_protected.is_no_offline_alife_obj(npc:name()) then
-		if npc:position():distance_to(enemy:position()) > forget_dist then
+	if st ~= nil and not olr_protected.is_no_offline_alife_obj(npc:name()) then
+		local now = time_global()
+		if surge_phase() >= 1 or (post_surge_until ~= nil and now < post_surge_until) then
 			npc:enable_memory_object(enemy, false)
 			return false
 		end
@@ -1275,6 +1275,9 @@ function add_to_binder(object, char_ini, scheme, section, st)
 		dbg("%s: выброс не влияет (community=%s), схема укрытия отключена", object:name(), cc)
 		return
 	end
+
+	-- Разрешаем переустанавливать enemy-callback в set_scheme (после combat_ignore).
+	st.enemy_callback_allowed = true
 
 	manager:add_evaluator(ev_hideout, evaluator_olr_hideout(st))
 
@@ -1328,8 +1331,6 @@ function add_to_binder(object, char_ini, scheme, section, st)
 	operator = manager:action(xr_actions_id.state_mgr + 2)
 	if operator then operator:add_precondition(world_property(ev_hideout, false)); gated = gated + 1 end
 
-	object:set_enemy_callback(enemy_callback, nil)
-
 	if db.storage[object:id()].olr_hideout ~= nil and db.storage[object:id()].olr_hideout.bound == nil then
 		db.storage[object:id()].olr_hideout.bound = true
 		dbg("%s: бинд схемы, закрыто операторов: %d", object:name(), gated)
@@ -1340,23 +1341,14 @@ end
 -- Регистрация
 -- ==================================================================
 
-function init()
-	load_settings()
-	dbg("модуль загружен, схема olr_hideout, ev=%d act=%d", ev_hideout, act_hideout)
-	core.ac("load_scheme", xrs_load_scheme)
-	core.ac("logic_enable_schemes", set_scheme)
-	core.ac("logic_disable_schemes", disable_scheme)
-end
-
-function xrs_load_scheme()
-	load_scheme("olr_ai_hideout", "olr_hideout", modules.stype_stalker)
-	dbg("схема зарегистрирована")
-end
-
 function set_scheme(ini, object, scheme, section)
 	local first = db.storage[object:id()].olr_hideout == nil
 	local st = xr_logic.assign_storage_and_bind(object, ini, "olr_hideout", "olr_hideout")
 	st.enabled = true
+	-- Вызывается после combat_ignore: callback укрытия должен быть последним.
+	if enabled and st.enemy_callback_allowed then
+		object:set_enemy_callback(enemy_callback, nil)
+	end
 	if first then dbg("%s: set_scheme, первый bind", object:name()) end
 end
 

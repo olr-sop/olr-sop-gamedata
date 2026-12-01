@@ -18,6 +18,10 @@ local iCounter = 0
 local iTime = -1
 -- Как часто делать апдейты, игровые минуты
 local iFreq = 60 * 3
+local SPAWN_SCAN_PER_FRAME = 128
+local npc_tables_ready = false
+local trade_flag = false
+local trade_counter = 0
 local initialized = false
 local announced_trade = {}
 
@@ -140,36 +144,46 @@ function init()
 end
 
 function update()
-	--if device():frame_elapsed() > 20 then
-	--news_manager.send_tip(db.actor, "offline alife low FPS - "..device():frame_elapsed().."", nil, "default", 30000)
-	--return
-	--end
-
 	if (bFlag == false and iTime ~= -1) then
 		if (get_game_minutes() - iTime > iFreq) then
 			bFlag = true
 			off_npcs = {}
 			items = {}
+			npc_tables_ready = false
 			iCounter = 1
-		--log1("Updating offline-ALife started")
 		end
 	end
+
 	if (bFlag == true) then
-		if (iCounter >= 65535) then
-			--log1("Updating offline-ALife finished")
+		local last = iCounter + SPAWN_SCAN_PER_FRAME - 1
+		if last > 65534 then last = 65534 end
+		for a = iCounter, last do
+			this.add_fresh_meat(alife():object(a))
+		end
+		iCounter = last + 1
+		if iCounter > 65534 then
 			bFlag = false
 			iTime = get_game_minutes()
 			iCounter = 1
-		else
-			--log1("Updating offline-ALife add_fresh_meat "..iCounter.." ")
-			local obj
-			obj = alife():object(iCounter)
-			this.add_fresh_meat(obj)
-			iCounter = iCounter + 1
+			npc_tables_ready = true
+		end
+	end
+
+	-- OLR: trade table is a separate pass (AMK 1.4.1 had update_trade),
+	-- and it must not run before add_fresh_meat has filled items[].
+	if (trade_flag == true and npc_tables_ready == true and bFlag == false) then
+		local last = trade_counter + SPAWN_SCAN_PER_FRAME - 1
+		if last > 65534 then last = 65534 end
+		for a = trade_counter, last do
+			this.process_trade(alife():object(a))
+		end
+		trade_counter = last + 1
+		if trade_counter > 65534 then
+			trade_flag = false
+			trade_counter = 1
 		end
 	end
 end
-
 function add_fresh_meat(obj)
 	local sim = alife()
 	-- OLR: slow death of offline wounded stalkers (not protected, not online)
@@ -342,7 +356,7 @@ function build_tables()
 	local s_comm_list = utils.cfg_get_string(ini_sys, "game_relations", "communities", nil, false, "", "")
 	local comm_list = {}
 	local s_value = amk.str_explode(",", trim(s_comm_list), true)
-	for a = 1, table.getn(s_value), 2 do
+	for a = 1, #(s_value), 2 do
 		local s_comm = s_value[a]
 		table.insert(comm_list, s_comm)
 	end
@@ -357,11 +371,11 @@ function build_tables()
 		end
 	end
 
-	for a = 1, table.getn(tmp) do
+	for a = 1, #(tmp) do
 		local value = utils.cfg_get_string(ini_sys, "communities_relations", tmp[a], nil, false, "", "")
 		local idx = tmp[a]
 		local m_value = amk.str_explode(",", trim(value), true)
-		for i = 1, table.getn(m_value) do
+		for i = 1, #(m_value) do
 			local idx2 = comm_list[i]
 			local v = m_value[i]
 			if relation_matrix[idx] and idx2 ~= nil and v ~= nil then
@@ -420,25 +434,135 @@ function update_npc_tables()
 		return
 	end
 	off_npcs = {}
-	local obj
-	for a = 1, 65534 do
-		obj = alife():object(a)
-		if obj then
-			this.add_fresh_meat(obj)
-			this.process_trade(obj)
-		end
-	end
-	bFlag = false
-	iTime = get_game_minutes()
+	items = {}
+	npc_tables_ready = false
+	bFlag = true
 	iCounter = 1
+	iTime = get_game_minutes()
+end
+
+-- OLR: separate trade refresh (AMK 1.4.1 update_trade).
+-- Starts only after the batched add_fresh_meat pass has filled items[].
+function update_trade()
+	if not alife() then
+		return
+	end
+	trade_flag = true
+	trade_counter = 1
 end
 
 --генерируем оффлайн события
+local pass_objs = nil
+
+local function pass_obj(id)
+	if not id then return nil end
+	if not pass_objs then pass_objs = {} end
+	local o = pass_objs[id]
+	if o == nil then
+		o = alife():object(id) or false
+		pass_objs[id] = o
+	end
+	return o or nil
+end
+
+local offline_pass = nil
+local OFFLINE_BATCH = 10
+local OFFLINE_BUDGET_US = 2000
+
+local function stop_offline_pass()
+	offline_pass = nil
+	pass_objs = nil
+end
+
+function reset_offline_pass()
+	stop_offline_pass()
+end
+
+local function dispatch_offline_event(victim, vdata)
+	if #(vdata.weapons.seen) > 0 then
+		this.on_weapons_found(victim, vdata)
+		return true
+	elseif #(vdata.documents) > 0 then
+		this.on_document_found(victim, vdata)
+		return true
+	elseif #(vdata.inv_boxes) > 0 then
+		this.on_inv_boxes_found(victim, vdata)
+		return true
+	elseif #(vdata.monsters) > 0 then
+		this.on_monsters_found(victim, vdata)
+		return true
+	elseif #(vdata.artefacts) > 0 then
+		this.on_artifacts_found(victim, vdata)
+		return true
+	elseif #(vdata.anoms) > 0 then
+		this.on_anoms_found(victim, vdata)
+		return true
+	elseif #(vdata.enemies) > 0 then
+		this.on_enemies_found(victim, vdata)
+		return true
+	elseif #(vdata.corpses.stalkers) > 0 then
+		this.on_npc_corpses_found(victim, vdata)
+		return true
+	elseif #(vdata.corpses.monsters) > 0 then
+		this.on_monster_corpses_found(victim, vdata)
+		return true
+	elseif items[victim.id] and #(items[victim.id]) > 0 then
+		this.process_trade(victim)
+		return true
+	end
+	return false
+end
+
+local function process_offline_batch(limit)
+	if not offline_pass then return end
+	local pass = offline_pass
+	pass_objs = {}
+	local stop = false
+
+	local pt = profile_timer()
+	pt:start()
+	for i = 1, limit do
+		if pass.index > pass.take then break end
+		-- OLR: budget per batch; check before a victim, so one slow
+		-- collect_info can overshoot only by its own cost.
+		if pt:time() >= OFFLINE_BUDGET_US then break end
+		local rec = pass.stl[pass.pool[pass.index]]
+		pass.index = pass.index + 1
+		if rec then
+			local victim = pass_obj(rec.id)
+			if victim and not victim.online and victim.health and victim.can_switch_online
+			   and victim:health() > 0 and victim:can_switch_online() and victim:name() == rec.name then
+				local vdata = collect_info(victim, pass.level)
+				if dispatch_offline_event(victim, vdata) then
+					stop = true
+					break
+				end
+			end
+		end
+	end
+
+	pass_objs = nil
+	if stop or pass.index > pass.take then
+		stop_offline_pass()
+		return
+	end
+	if olr_timers and olr_timers.st_timer_game then
+		olr_timers.st_timer_game("amk_offline_batch", 1, "amk_offline_alife.continue_offline()")
+	else
+		stop_offline_pass()
+	end
+end
+
+function continue_offline()
+	process_offline_batch(OFFLINE_BATCH)
+end
+
 function offline_alife(lvl)
-	local tostr = tostring
-	--log1(" CRASH offline_alife 1")
+	if offline_pass then return end
+	if not npc_tables_ready then return end
+
+	local oflmaps
 	if not has_alife_info("bun_antenna_off") then
-		--log1(" north maps")
 		oflmaps = {
 			"l01_escape",
 			"l02_garbage",
@@ -452,7 +576,6 @@ function offline_alife(lvl)
 			"l12_barrow_downs"
 		}
 	else
-		--log1(" sever maps")
 		oflmaps = {
 			"l01_escape",
 			"l02_garbage",
@@ -472,127 +595,35 @@ function offline_alife(lvl)
 		}
 	end
 
-	--log1(" CRASH offline_alife 2")
-
+	local lname
 	if lvl then
 		lname = lvl
 	else
-		lname = oflmaps[math.random(table.getn(oflmaps))]
+		lname = oflmaps[math.random(#oflmaps)]
 	end
-	--log1("Offline_alife lname - "..lname)
 
 	local st = 0
 	if off_npcs[lname] then
-		st = table.getn(off_npcs[lname].stalkers)
+		st = #(off_npcs[lname].stalkers)
+	end
+	if st <= 0 or not db.actor then return end
+
+	local stl = off_npcs[lname].stalkers
+	local take = search_intensivity
+	if st < take then take = st end
+	local pool = {}
+	for i = 1, st do pool[i] = i end
+	for i = 1, take do
+		local j = math.random(i, st)
+		local tmp = pool[i]
+		pool[i] = pool[j]
+		pool[j] = tmp
 	end
 
-	--log1("Offline_alife lname st - "..lname.." - "..st.."")
-	--log1(" CRASH offline_alife 3")
-
-	if st > 0 then
-		--log1(" CRASH offline_alife 4")
-
-		if db.actor then
-			local stl = off_npcs[lname].stalkers
-			local take = search_intensivity
-			if st < take then
-				take = st
-			end
-			local pool = {}
-			for i = 1, st do
-				pool[i] = i
-			end
-			for i = 1, take do
-				local j = math.random(i, st)
-				local tmp = pool[i]
-				pool[i] = pool[j]
-				pool[j] = tmp
-			end
-
-			for npcl = 1, take do
-				local rnd = pool[npcl]
-				local victim = alife():object(stl[rnd].id)
-
-				if victim and not victim.online and victim.health and victim.can_switch_online and victim:health() > 0 and victim:can_switch_online() and victim:name() == stl[rnd].name then
-
-					--log1("ofl alife victim upd - "..victim:name().." -- "..lname.."")
-
-					--log1(" CRASH fr offline_alife 3")
-
-					local vdata = collect_info(victim, lname)
-
-					if table.getn(vdata.weapons.seen) > 0 then
-						--log1(" CRASH fr offline_alife 4")
-						--log1("есть бесхозное оружие")
-						this.on_weapons_found(victim, vdata)
-						break --прерываем цикл - событие отработано
-					elseif table.getn(vdata.documents) > 0 then
-						--log1(" CRASH fr offline_alife 5")
-						log1("есть доки")
-						this.on_document_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!ЕСТЬ ДОКИ!!!!! "..victim:name().." сейчас.", nil, "default", 9000)
-						break --прерываем цикл - событие отработано
-					elseif table.getn(vdata.inv_boxes) > 0 then
-						--log1(" CRASH fr offline_alife 6")
-						--log1("есть контейнеры. Надо обыскать")
-						this.on_inv_boxes_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!есть контейнеры. Надо обыскать.!!!!! "..victim:name().."  сейчас.", nil, "default", 9000)
-						break --прерываем цикл - событие отработано
-					elseif table.getn(vdata.monsters) > 0 then
-						--log1(" CRASH fr offline_alife 8")
-						--log1("есть монстрятина - видели, слышали, убили, сдохли...")
-						this.on_monsters_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!есть монстрятина - видели, слышали, убили, сдохли...!!!!! "..victim:name().."	 сейчас.", nil, "default", 9000)
-						break --прерываем цикл - событие отработано
-					elseif table.getn(vdata.artefacts) > 0 then
-						--log1("есть арты")
-						this.on_artifacts_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!есть арты!!!!! "..victim:name().."	  сейчас.", nil, "default", 9000)
-						--log1(" CRASH fr offline_alife 9")
-						break --прерываем цикл - событие отработано
-					elseif table.getn(vdata.anoms) > 0 then
-						--log1(" CRASH fr offline_alife 7")
-						--log1("есть аномалии!")
-						this.on_anoms_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!сть аномалии!!!!! "..victim:name().."	сейчас.", nil, "default", 9000)
-						break --прерываем цикл - событие отработано						
-					elseif table.getn(vdata.enemies) > 0 then
-						--log1("есть вражина воюем нах!")
-						this.on_enemies_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!есть вражина!!!!! "..victim:name().."	 сейчас.", nil, "default", 9000)
-						--log1(" CRASH fr offline_alife 10")
-						break --прерываем цикл - событие отработано
-					elseif table.getn(vdata.corpses.stalkers) > 0 then
-						--log1("есть труп сталкера")
-						this.on_npc_corpses_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!есть труп сталкера!!!!! "..victim:name().."   сейчас.", nil, "default", 9000)
-						--log1(" CRASH fr offline_alife 11")
-						break --прерываем цикл - событие отработано
-					elseif table.getn(vdata.corpses.monsters) > 0 then
-						--log1("есть труп монстра")
-						this.on_monster_corpses_found(victim, vdata)
-						--news_manager.send_tip(db.actor, "!!!!!!есть труп монстра!!!!! "..victim:name().."	  сейчас.", nil, "default", 9000)
-						--log1(" CRASH fr offline_alife 12")
-						break --прерываем цикл - событие отработано
-					elseif items[victim.id] and table.getn(items[victim.id]) > 0 then
-						--попробуем продать всякого
-						--log1("Offline: lets trade")
-						this.process_trade(victim)
-						--log1("Offline: trade done")
-						--log1(" CRASH fr offline_alife 13")
-						break
-					else
-						--log1(" CRASH fr offline_alife 14")
-						--printf("__")
-					end
-				end
-			end
-		end
-	end
-	--log1(" CRASH offline_alife 5")
+	offline_pass = {level = lname, stl = stl, pool = pool, take = take, index = 1}
+	process_offline_batch(OFFLINE_BATCH)
 end
 
---собираем инфу о неписе
 function collect_info(victim, map)
 	local sim = alife()
 	--local pt = profile_timer()
@@ -604,7 +635,7 @@ function collect_info(victim, map)
 	vdata.community = victim:community() --группировка
 
 	--пытаемся определить пушку
-	local wp = table.getn(off_npcs[map].weapons)
+	local wp = #(off_npcs[map].weapons)
 	--условная огневая мощь
 	vdata.fire_power = 0
 
@@ -613,7 +644,7 @@ function collect_info(victim, map)
 	if wp > 0 then
 		for w = 1, wp do
 			if off_npcs[map].weapons[w] then
-				local www = sim:object(off_npcs[map].weapons[w].id)
+				local www = pass_obj(off_npcs[map].weapons[w].id)
 				if www and www:name() == off_npcs[map].weapons[w].name then
 					if www.parent_id == victim.id then
 						table.insert(vdata.weapons.own, {id = www.id, name = www:name()})
@@ -622,7 +653,7 @@ function collect_info(victim, map)
 							vdata.fire_power = fp
 						end
 					elseif www:can_switch_online() and victim.position:distance_to(www.position) < look_radius and sobj_is_far(www, to_actor) then
-						if www.parent_id == nil or www.parent_id == 65535 or (sim:object(www.parent_id) and sim:object(www.parent_id):section_name() == "inventory_box") then
+						if www.parent_id == nil or www.parent_id == 65535 or (pass_obj(www.parent_id) and pass_obj(www.parent_id):section_name() == "inventory_box") then
 							table.insert(vdata.weapons.seen, {id = www.id, name = www:name()})
 						end
 					end
@@ -639,10 +670,10 @@ function collect_info(victim, map)
 	vdata.friends = {}
 	vdata.enemies = {}
 	vdata.corpses = {monsters = {}, stalkers = {}}
-	if table.getn(off_npcs[map].stalkers) > 0 then
-		for a = 1, table.getn(off_npcs[map].stalkers) do
+	if #(off_npcs[map].stalkers) > 0 then
+		for a = 1, #(off_npcs[map].stalkers) do
 			if off_npcs[map].stalkers[a] then
-				local opponent = sim:object(off_npcs[map].stalkers[a].id)
+				local opponent = pass_obj(off_npcs[map].stalkers[a].id)
 				if opponent and opponent.id ~= victim.id and opponent.health and opponent.can_switch_online and opponent:can_switch_online() and opponent:name() == off_npcs[map].stalkers[a].name then
 					if victim.position:distance_to(opponent.position) < look_radius then
 						if opponent:health() > 0 then
@@ -670,10 +701,10 @@ function collect_info(victim, map)
 	--составляем список монстряков в зоне "видимости"
 	vdata.monsters = {}
 	if off_npcs[map].monsters then
-		if table.getn(off_npcs[map].monsters) > 0 then
-			for a = 1, table.getn(off_npcs[map].monsters) do
+		if #(off_npcs[map].monsters) > 0 then
+			for a = 1, #(off_npcs[map].monsters) do
 				if off_npcs[map].monsters[a] then
-					local monster = sim:object(off_npcs[map].monsters[a].id)
+					local monster = pass_obj(off_npcs[map].monsters[a].id)
 					if monster and monster.health and monster.can_switch_online and monster:can_switch_online() and monster:name() == off_npcs[map].monsters[a].name and victim.position:distance_to(monster.position) < look_radius then
 						if monster:health() > 0 then
 							table.insert(vdata.monsters, {id = monster.id, name = monster:name()})
@@ -692,10 +723,10 @@ function collect_info(victim, map)
 	--составляем список аномалий в зоне "видимости"
 	vdata.anoms = {}
 	if off_npcs[map].anoms then
-		if table.getn(off_npcs[map].anoms) > 0 then
-			for a = 1, table.getn(off_npcs[map].anoms) do
+		if #(off_npcs[map].anoms) > 0 then
+			for a = 1, #(off_npcs[map].anoms) do
 				if off_npcs[map].anoms[a] then
-					local anom = sim:object(off_npcs[map].anoms[a].id)
+					local anom = pass_obj(off_npcs[map].anoms[a].id)
 					if (anom and anom.can_switch_online and anom:can_switch_online() and anom:name() == off_npcs[map].anoms[a].name and victim.position:distance_to_sqr(anom.position) < look_radius_anom and sobj_is_far(anom, to_actor)) then
 						table.insert(vdata.anoms, {id = anom.id, name = anom:name()})
 						--log1("составляем список anom в зоне  видимости "..anom:name().." ")
@@ -709,12 +740,12 @@ function collect_info(victim, map)
 	--составляем список артов в зоне "видимости"
 	vdata.artefacts = {}
 	if off_npcs[map].artefacts then
-		if table.getn(off_npcs[map].artefacts) > 0 then
-			for a = 1, table.getn(off_npcs[map].artefacts) do
+		if #(off_npcs[map].artefacts) > 0 then
+			for a = 1, #(off_npcs[map].artefacts) do
 				if off_npcs[map].artefacts[a] then
-					local artefact = sim:object(off_npcs[map].artefacts[a].id)
+					local artefact = pass_obj(off_npcs[map].artefacts[a].id)
 					if (artefact and artefact.can_switch_online and artefact:can_switch_online() and artefact:name() == off_npcs[map].artefacts[a].name and victim.position:distance_to(artefact.position) < look_radius_arts and sobj_is_far(artefact, to_actor)) then
-						if artefact.parent_id == nil or artefact.parent_id == 65535 or (sim:object(artefact.parent_id) and (sim:object(artefact.parent_id):section_name() == "inventory_box" or (sim:object(artefact.parent_id):clsid() > 172 and sim:object(artefact.parent_id):clsid() < 180))) then
+						if artefact.parent_id == nil or artefact.parent_id == 65535 or (pass_obj(artefact.parent_id) and (pass_obj(artefact.parent_id):section_name() == "inventory_box" or (pass_obj(artefact.parent_id):clsid() > 172 and pass_obj(artefact.parent_id):clsid() < 180))) then
 							table.insert(vdata.artefacts, {id = artefact.id, name = artefact:name()})
 							--log1("составляем список артов в зоне	видимости "..artefact:name().." ")
 							--news_manager.send_tip(db.actor, "составляем список артов в зоне  видимости "..artefact:name().."", nil, "default", 9000)
@@ -728,12 +759,12 @@ function collect_info(victim, map)
 	--составляем список документов в зоне "видимости"
 	vdata.documents = {}
 	if off_npcs[map].documents then
-		if table.getn(off_npcs[map].documents) > 0 then
-			for a = 1, table.getn(off_npcs[map].documents) do
+		if #(off_npcs[map].documents) > 0 then
+			for a = 1, #(off_npcs[map].documents) do
 				if off_npcs[map].documents[a] then
-					local document = sim:object(off_npcs[map].documents[a].id)
+					local document = pass_obj(off_npcs[map].documents[a].id)
 					if (document and document.can_switch_online and document:can_switch_online() and document:name() == off_npcs[map].documents[a].name and victim.position:distance_to(document.position) < look_radius_document and sobj_is_far(document, to_actor)) then
-						if document.parent_id == nil or document.parent_id == 65535 or (sim:object(document.parent_id) and (sim:object(document.parent_id):section_name() == "inventory_box" or (sim:object(document.parent_id):clsid() > 172 and sim:object(document.parent_id):clsid() < 180))) then
+						if document.parent_id == nil or document.parent_id == 65535 or (pass_obj(document.parent_id) and (pass_obj(document.parent_id):section_name() == "inventory_box" or (pass_obj(document.parent_id):clsid() > 172 and pass_obj(document.parent_id):clsid() < 180))) then
 							table.insert(vdata.documents, {id = document.id, name = document:name()})
 							--log1("составляем список document в зоне  видимости "..document:name().." для НПС - "..victim:name().." ")
 							--news_manager.send_tip(db.actor, "составляем список document в зоне  видимости "..document:name().."", nil, "default", 9000)
@@ -747,10 +778,10 @@ function collect_info(victim, map)
 	--составляем список контейнеров в зоне "видимости"
 	vdata.inv_boxes = {}
 	if off_npcs[map].inv_boxes then
-		if table.getn(off_npcs[map].inv_boxes) > 0 then
-			for a = 1, table.getn(off_npcs[map].inv_boxes) do
+		if #(off_npcs[map].inv_boxes) > 0 then
+			for a = 1, #(off_npcs[map].inv_boxes) do
 				if off_npcs[map].inv_boxes[a] then
-					local inv_box = sim:object(off_npcs[map].inv_boxes[a].id)
+					local inv_box = pass_obj(off_npcs[map].inv_boxes[a].id)
 					if (inv_box and inv_box.can_switch_online and inv_box:can_switch_online() and inv_box:name() == off_npcs[map].inv_boxes[a].name and victim.position:distance_to(inv_box.position) <= look_radius_box and sobj_is_far(inv_box, to_actor)) then
 						local zdist = victim.position:distance_to(inv_box.position) / 100
 						local rndcont = math.random()
@@ -967,8 +998,8 @@ function on_enemies_found(victim, vdata)
 		flags = get_flags(victim.id)
 	}
 	table.insert(team_A, player)
-	if (vdata.friends and table.getn(vdata.friends) > 0) then
-		for i = 1, table.getn(vdata.friends) do
+	if (vdata.friends and #(vdata.friends) > 0) then
+		for i = 1, #(vdata.friends) do
 			v_obj = vdata.friends[i]
 			if v_obj then
 				obj = sim:object(v_obj.id)
@@ -990,13 +1021,13 @@ function on_enemies_found(victim, vdata)
 			end
 		end
 	end
-	for i = 1, table.getn(vdata.enemies) do
+	for i = 1, #(vdata.enemies) do
 		v_obj = vdata.enemies[i]
 		obj = sim:object(v_obj.id)
 		if (obj and obj:name() == v_obj.name) then
 			wpn = get_npc_weapon(obj)
 			if (wpn == nil) then
-				list_npc_items(obj)
+				-- OLR: list_npc_items() removed; it scanned 1..65534 and did nothing.
 			end
 			rank = obj:rank()
 			health = obj:health()
@@ -1013,10 +1044,10 @@ function on_enemies_found(victim, vdata)
 		end
 	end
 	local distances = {}
-	for a = 1, table.getn(team_A) do
+	for a = 1, #(team_A) do
 		local from = team_A[a].player
 		distances[from.id] = {}
-		for b = 1, table.getn(team_B) do
+		for b = 1, #(team_B) do
 			local to = team_B[b].player
 			if not distances[to.id] then
 				distances[to.id] = {}
@@ -1048,25 +1079,25 @@ function on_enemies_found(victim, vdata)
 		end
 	)
 	-- 10 раундов
-	local size_A = table.getn(team_A)
-	local size_B = table.getn(team_B)
+	local size_A = #(team_A)
+	local size_B = #(team_B)
 	local died_A = 0
 	local died_B = 0
 	for i = 1, max_rounds do
-		if (table.getn(team_A) > 0 and table.getn(team_B) > 0) then
-			local index = table.getn(team_A)
+		if (#(team_A) > 0 and #(team_B) > 0) then
+			local index = #(team_A)
 			local attacker
 			local defender
 			local attack_info
 			local rank_hit_chance
 			local distance_hit_chance
 			local hit_chance
-			if (table.getn(team_B) > index) then
-				index = table.getn(team_B)
+			if (#(team_B) > index) then
+				index = #(team_B)
 			end
 			for j = 1, index do
 				attacker = team_A[j]
-				defender = team_B[mrandom(table.getn(team_B))]
+				defender = team_B[mrandom(#(team_B))]
 				if (attacker and defender and attacker.player and defender.player and attacker.health > 0 and defender.health > 0 and distances[attacker.player.id][defender.player.id]) then
 					--log1(attacker.player:name().." [team_A] нападает на "..defender.player:name().." [team_B] ("..defender.health..")")
 					attack_info = distances[attacker.player.id][defender.player.id]
@@ -1115,9 +1146,9 @@ function on_enemies_found(victim, vdata)
 								-- Заберем вещички с трупа
 								local itA, v_itA
 								local l_objA
-								if (items[defender.player.id] and table.getn(items[defender.player.id]) > 0) then
+								if (items[defender.player.id] and #(items[defender.player.id]) > 0) then
 									--log1("В трупе "..defender.player:name().." "..table.getn(items[defender.player.id]).." вещичек.")
-									for a = 1, table.getn(items[defender.player.id]) do
+									for a = 1, #(items[defender.player.id]) do
 										v_itA = items[defender.player.id][a]
 										if (v_itA) then
 											itA = sim:object(v_itA.id)
@@ -1148,7 +1179,7 @@ function on_enemies_found(victim, vdata)
 				-- team_B - защищается
 				if (team_B[j] ~= nil) then
 					attacker = team_B[j]
-					defender = team_A[mrandom(table.getn(team_A))]
+					defender = team_A[mrandom(#(team_A))]
 					if (attacker and defender and attacker.player and defender.player and attacker.health > 0 and defender.health > 0 and distances[attacker.player.id][defender.player.id]) then
 						--log1(attacker.player:name().." [team_B] нападает на "..defender.player:name().." [team_A] ("..defender.health..")")
 						attack_info = distances[attacker.player.id][defender.player.id]
@@ -1195,9 +1226,9 @@ function on_enemies_found(victim, vdata)
 									-- Заберем вещички с трупа
 									local itB, v_itB
 									local l_objB
-									if (items[defender.player.id] and table.getn(items[defender.player.id]) > 0) then
+									if (items[defender.player.id] and #(items[defender.player.id]) > 0) then
 										--log1("В трупе "..defender.player:name().." "..table.getn(items[defender.player.id]).." вещичек.")
-										for a = 1, table.getn(items[defender.player.id]) do
+										for a = 1, #(items[defender.player.id]) do
 											v_itB = items[defender.player.id][a]
 											if (v_itB) then
 												itB = sim:object(v_itB.id)
@@ -1229,7 +1260,7 @@ function on_enemies_found(victim, vdata)
 			break
 		end
 		-- Почистим таблицы от трупов
-		for kk = table.getn(team_A), 1, -1 do
+		for kk = #(team_A), 1, -1 do
 			local vv = team_A[kk]
 			if (vv.health <= 0) then
 				--log1("Участник команды А погиб. "..vv.player:name())
@@ -1243,7 +1274,7 @@ function on_enemies_found(victim, vdata)
 				tremove(team_A, kk)
 			end
 		end
-		for kk = table.getn(team_B), 1, -1 do
+		for kk = #(team_B), 1, -1 do
 			local vv = team_B[kk]
 			if (vv.health <= 0) then
 				--log1("Участник команды B погиб. "..vv.player:name())
@@ -1287,7 +1318,7 @@ function on_monsters_found(victim, vdata)
 
 	if (amk.is_debug == true) then
 		local lname = news_main.get_object_levelname(victim)
-		local s ="found monsters (" ..table.getn(vdata.monsters) .. ") for " .. victim.id .. " [" .. victim:community() .. "] on map " .. lname
+		local s ="found monsters (" ..#vdata.monsters .. ") for " .. victim.id .. " [" .. victim:community() .. "] on map " .. lname
 		--log1(s)
 		--amk.add_spot_on_map(victim.id,"red_location", s)
 	end
@@ -1308,8 +1339,8 @@ function on_monsters_found(victim, vdata)
 		flags = get_flags(victim.id)
 	}
 	table.insert(team_A, player)
-	if (vdata.friends and table.getn(vdata.friends) > 0) then
-		for i = 1, table.getn(vdata.friends) do
+	if (vdata.friends and #(vdata.friends) > 0) then
+		for i = 1, #(vdata.friends) do
 			v_obj = vdata.friends[i]
 			obj = alife():object(v_obj.id)
 			if (obj and obj:name() == v_obj.name) then
@@ -1330,7 +1361,7 @@ function on_monsters_found(victim, vdata)
 		end
 	end
 	local params
-	for i = 1, table.getn(vdata.monsters) do
+	for i = 1, #(vdata.monsters) do
 		v_obj = vdata.monsters[i]
 		obj = alife():object(v_obj.id)
 		if (obj and obj:name() == v_obj.name) then
@@ -1356,10 +1387,10 @@ function on_monsters_found(victim, vdata)
 		end
 	end
 	local distances = {}
-	for a = 1, table.getn(team_A) do
+	for a = 1, #(team_A) do
 		local from = team_A[a].player
 		distances[from.id] = {}
-		for b = 1, table.getn(team_B) do
+		for b = 1, #(team_B) do
 			local to = team_B[b].player
 			if not distances[to.id] then
 				distances[to.id] = {}
@@ -1389,25 +1420,25 @@ function on_monsters_found(victim, vdata)
 		end
 	)
 	-- 10 раундов
-	local size_A = table.getn(team_A)
-	local size_B = table.getn(team_B)
+	local size_A = #(team_A)
+	local size_B = #(team_B)
 	local died_A = 0
 	local died_B = 0
 	for i = 1, max_rounds do
-		if (table.getn(team_A) > 0 and table.getn(team_B) > 0) then
-			local index = table.getn(team_A)
+		if (#(team_A) > 0 and #(team_B) > 0) then
+			local index = #(team_A)
 			local attacker
 			local defender
 			local attack_info
 			local rank_hit_chance
 			local distance_hit_chance
 			local hit_chance
-			if (table.getn(team_B) > index) then
-				index = table.getn(team_B)
+			if (#(team_B) > index) then
+				index = #(team_B)
 			end
 			for j = 1, index do
 				attacker = team_A[j]
-				defender = team_B[mrandom(table.getn(team_B))]
+				defender = team_B[mrandom(#(team_B))]
 				if (attacker and defender and attacker.player and defender.player and attacker.health > 0 and defender.health > 0 and distances[attacker.player.id][defender.player.id]) then
 					--log1(attacker.player:name().." [team_A] нападает на "..defender.player:name().." [team_B] ("..defender.health..")")
 					attack_info = distances[attacker.player.id][defender.player.id]
@@ -1457,9 +1488,9 @@ function on_monsters_found(victim, vdata)
 								-- Заберем вещички с трупа
 								local itA, v_itA
 								local l_objA
-								if (items[defender.player.id] and table.getn(items[defender.player.id]) > 0) then
+								if (items[defender.player.id] and #(items[defender.player.id]) > 0) then
 									--log1("В трупе "..defender.player:name().." "..table.getn(items[defender.player.id]).." вещичек.")
-									for a = 1, table.getn(items[defender.player.id]) do
+									for a = 1, #(items[defender.player.id]) do
 										v_itA = items[defender.player.id][a]
 										if (v_itA) then
 											itA = alife():object(v_itA.id)
@@ -1489,7 +1520,7 @@ function on_monsters_found(victim, vdata)
 				-- team_B - защищается
 				if (team_B[j] ~= nil) then
 					attacker = team_B[j]
-					defender = team_A[mrandom(table.getn(team_A))]
+					defender = team_A[mrandom(#(team_A))]
 					if (attacker and defender and attacker.player and defender.player and attacker.health > 0 and defender.health > 0 and distances[attacker.player.id][defender.player.id]) then
 						--log1(attacker.player:name().." [team_B] нападает на "..defender.player:name().." [team_A] ("..defender.health..")")
 						attack_info = distances[attacker.player.id][defender.player.id]
@@ -1542,7 +1573,7 @@ function on_monsters_found(victim, vdata)
 			break
 		end
 		-- Почистим таблицы от трупов
-		for kk = table.getn(team_A), 1, -1 do
+		for kk = #(team_A), 1, -1 do
 			local vv = team_A[kk]
 			if (vv.health <= 0) then
 				--log1("Участник команды А погиб. "..vv.player:name())
@@ -1556,7 +1587,7 @@ function on_monsters_found(victim, vdata)
 				tremove(team_A, kk)
 			end
 		end
-		for kk = table.getn(team_B), 1, -1 do
+		for kk = #(team_B), 1, -1 do
 			local vv = team_B[kk]
 			if (vv.health <= 0) then
 				--log1("Участник команды B погиб. "..vv.player:name())
@@ -1587,20 +1618,20 @@ function on_npc_corpses_found(victim, vdata)
 	end
 	if (amk.is_debug == true) then
 		local lname = news_main.get_object_levelname(victim)
-		local s = "found stalker's corpse (" ..table.getn(vdata.corpses.stalkers) ..") for " .. victim.id .. " [" .. victim:community() .. "] on map " .. lname
+		local s = "found stalker's corpse (" ..#vdata.corpses.stalkers ..") for " .. victim.id .. " [" .. victim:community() .. "] on map " .. lname
 		--log1(s)
 	end
 	local obj, v_obj
 	local id
 	local v_id = victim.id
-	for i = 1, table.getn(vdata.corpses.stalkers) do
+	for i = 1, #(vdata.corpses.stalkers) do
 		v_obj = vdata.corpses.stalkers[i]
 		local corpse = alife():object(v_obj.id)
 		if (corpse and corpse:name() == v_obj.name) then
 			news_main.on_offline_corpse_found(victim, corpse)
 			id = corpse.id
 			if (id and items[id]) then
-				for a = 1, table.getn(items[id]) do
+				for a = 1, #(items[id]) do
 					local v_itA = items[id][a]
 					if (v_itA) then
 						local itA = alife():object(v_itA.id)
@@ -1629,21 +1660,21 @@ function on_monster_corpses_found(victim, vdata)
 	end
 	if (amk.is_debug == true) then
 		local lname = news_main.get_object_levelname(victim)
-		local s ="found monster's corpse (" ..table.getn(vdata.corpses.monsters) ..") for " .. victim.id .. " [" .. victim:community() .. "] on map " .. lname
+		local s ="found monster's corpse (" ..#vdata.corpses.monsters ..") for " .. victim.id .. " [" .. victim:community() .. "] on map " .. lname
 		--log1(s)
 	end
 	local obj, v_obj
 	local object
 	local id
 	local v_id = victim.id
-	for i = 1, table.getn(vdata.corpses.monsters) do
+	for i = 1, #(vdata.corpses.monsters) do
 		v_obj = vdata.corpses.monsters[i]
 		local corpse = alife():object(v_obj.id)
 		if (corpse and corpse:name() == v_obj.name) then
 			news_main.on_offline_corpse_found(victim, corpse)
 			id = corpse.id
 			if (id and items[id]) then
-				for a = 1, table.getn(items[id]) do
+				for a = 1, #(items[id]) do
 					local v_itA = items[id][a]
 					if (v_itA) then
 						local itA = alife():object(v_itA.id)
@@ -1693,7 +1724,7 @@ function on_anoms_found(victim, vdata)
 	local obj, v_obj
 	local object
 	local v_id = victim.id
-	for i = 1, table.getn(vdata.anoms) do
+	for i = 1, #(vdata.anoms) do
 		v_obj = vdata.anoms[i]
 		if (v_obj) then
 			object = alife():object(v_obj.id)
@@ -1726,13 +1757,13 @@ function on_weapons_found(victim, vdata)
 	end
 	if (amk.is_debug == true) then
 		local lname = news_main.get_object_levelname(victim)
-		local s = "found weapons (" .. table.getn(vdata.weapons.seen) .. ") for " .. victim.id .. " on map " .. lname
+		local s = "found weapons (" .. #(vdata.weapons.seen) .. ") for " .. victim.id .. " on map " .. lname
 		--log1(s)
 	end
 	local obj, v_obj
 	local object
 	local v_id = victim.id
-	for i = 1, table.getn(vdata.weapons.seen) do
+	for i = 1, #(vdata.weapons.seen) do
 		v_obj = vdata.weapons.seen[i]
 		if (v_obj) then
 			local object = alife():object(v_obj.id)
@@ -1766,7 +1797,7 @@ function on_artifacts_found(victim, vdata)
 		--log1("ess 2")
 		end
 	end
-	for i = 1, table.getn(vdata.artefacts) do
+	for i = 1, #(vdata.artefacts) do
 		v_obj = vdata.artefacts[i]
 		if (v_obj) then
 			--log1("ess 3")
@@ -1806,7 +1837,7 @@ function on_document_found(victim, vdata)
 			b_stalker = true
 		end
 	end
-	for i = 1, table.getn(vdata.documents) do
+	for i = 1, #(vdata.documents) do
 		v_obj = vdata.documents[i]
 		if (v_obj) then
 			object = alife():object(v_obj.id)
@@ -1885,14 +1916,14 @@ function on_inv_boxes_found(victim, vdata)
 	end
 	--news_manager.send_tip(db.actor, game.translate_string("on_inv_boxes_found_0"), nil, "default", 9000)
 	local took_something = false
-	for i = 1, table.getn(vdata.inv_boxes) do
+	for i = 1, #(vdata.inv_boxes) do
 		v_obj = vdata.inv_boxes[i]
 		if (v_obj) then
 			object = alife():object(v_obj.id)
 			if (object and object:name() == v_obj.name) then
 				--news_manager.send_tip(db.actor, " try to check box 2 has box - "..object:name().."  on -- "..object.level_name.." ", nil, "dolg", 9000)
-				if items[v_obj.id] and table.getn(items[v_obj.id]) > 0 then
-					for a = 1, table.getn(items[v_obj.id]) do
+				if items[v_obj.id] and #(items[v_obj.id]) > 0 then
+					for a = 1, #(items[v_obj.id]) do
 						local v_itA = items[v_obj.id][a]
 						if (v_itA) then
 							local itA = alife():object(v_itA.id)
@@ -2022,8 +2053,8 @@ function pick_item_old(npc, obj)
 				end
 				table.insert(items[new.parent_id], {id = new.id, name = new:name()})
 			end
-			if (obj.parent_id and items[obj.parent_id] and table.getn(items[obj.parent_id]) > 0) then
-				for z = 1, table.getn(items[obj.parent_id]) do
+			if (obj.parent_id and items[obj.parent_id] and #(items[obj.parent_id]) > 0) then
+				for z = 1, #(items[obj.parent_id]) do
 					if (items[obj.parent_id][z] and items[obj.parent_id][z].id == obj.id) then
 						table.remove(items[obj.parent_id], z)
 						break
@@ -2064,6 +2095,8 @@ function get_weapon_firepower(wpn)
 	local result = 0
 	if (wpn and isWeapon(wpn)) then
 		local sect = wpn:section_name()
+		local cached = wpn_fp[sect]
+		if cached then return cached.frp end
 		if not grenades_types[sect] then
 			local priority = utils.cfg_get_number(ini_sys, wpn:section_name(), "ef_weapon_type", wpn, false, 1)
 			local priority2 = utils.cfg_get_number(ini_sys, wpn:section_name(), "ef_main_weapon_type", wpn, false, 0)
@@ -2131,45 +2164,12 @@ function set_npc_health(obj, health)
 	end
 end
 
-function list_npc_items(obj)
-	if (obj) then
-		--log1("list_npc_items - "..obj:name()..":")
-		local it
-		local find = 0
-		for a = 1, 65534 do
-			it = alife():object(a)
-			if (it and it.parent_id == obj.id) then
-				--log1("list_npc_items - "..it:name().." "..it:section_name())
-				if (_g.isWeapon(it)) then
-					find = it.id
-				end
-			end
-		end
-	end
-end
-
---[[
-	Уникальные предметы НЕ ПРОДАЕМ. Максимум - в новости.	
-	Отсортировали оружие по firepower (можем еще ef_weapon_type добавить.)
-	Оставили себе то, для которого есть патроны. (а) - wpn..ammo_class + item_dependence
-	Оставили одно, которое лучше (а), но патронов нет (б) (%)
-	Одно, которое лучше (а), но хуже (б) - в новости на продажу
-	Остальное на продажу
-	Патроны оставили только те, что подходят к (а), остальные на продажу
-	Для вояк - только родной калаш надо бы... Не продавать вобще?
-	Оставляем не более 2 аптечек и бинтов, антирада
-	Оставляем 1-2 гранаты (%)
-	Оставляем не более 1 шт: фонарик, рация, ПДА, бинокль, нож, детекторы
-	Еда, водка - не более 1-2 шт (%)	
-	Броники наверное продаем...
-	Части монстров? Тоже продаем наверное, максимум 1-2 оставим.
-]]
 function process_trade(npc)
 	local pairs_ = pairs
 	local item_list = {}
 	local sell_list = {}
 	-- Имеет смысл проверять на наличие trade в секции [logic]...
-	if npc and IsStalker(npc) and npc:alive() and npc.m_story_id ~= nil and npc.m_story_id == 4294967296 and items[npc.id] and table.getn(items[npc.id]) > 0 then
+	if npc and IsStalker(npc) and npc:alive() and npc.m_story_id ~= nil and npc.m_story_id == 4294967296 and items[npc.id] and #(items[npc.id]) > 0 then
 		local m_comm = npc:community()
 		local b_stalker = false
 
@@ -2196,7 +2196,7 @@ function process_trade(npc)
 				end
 			end
 		end
-		if item_list and table.getn(item_list) > 0 then
+		if item_list and #(item_list) > 0 then
 			--printf("Process_trade: "..npc:name().." ["..m_comm.."] have "..tostring(table.getn(item_list)).." items.")
 			--log1("Process_trade: "..npc:name().." ["..m_comm.."] have "..tostring(table.getn(item_list)).." items.")
 			table.sort(item_list,
@@ -2401,7 +2401,7 @@ function process_trade(npc)
 				--printf("Process_trade: second pass - "..npc:name().." ["..m_comm.."] weapons "..v.obj:section_name().." ["..v.obj:name().."] "..get_weapon_firepower(v.obj))
 				local b_ammo = false
 				local vac = v.ammo
-				if vac and table.getn(vac) > 0 then
+				if vac and #(vac) > 0 then
 					for kk, vv in pairs_(vac) do
 						if ammo[vv] and ammo[vv] > 0 then -- Так, патроны есть.
 							b_ammo = true
@@ -2435,7 +2435,7 @@ function process_trade(npc)
 
 			-- пишем в новости что готовы продать
 			item_list = nil
-			if sell_list and table.getn(sell_list) > 0 then
+			if sell_list and #(sell_list) > 0 then
 				--log1("trdn - has sell list and list bolshe o")
 				table.sort(sell_list,
 					function(a, b)
@@ -2486,7 +2486,7 @@ function now_trade_ofl_bar(obj)
 	if obj then
 		local list = items[obj.id]
 		if list then
-			for idx = table.getn(list), 1, -1 do
+			for idx = #(list), 1, -1 do
 				local itm = sim:object(list[idx].id)
 				if itm and itm:name() == list[idx].name and itm.parent_id == obj.id then
 					if isArtefact(itm) or isWeapon(itm) then
@@ -2652,7 +2652,7 @@ end
 
 function npc_smart_is_peaceful(sobj)
 	local result = false
-	if (sobj and smart_filters and table.getn(smart_filters) > 0) then
+	if (sobj and smart_filters and #(smart_filters) > 0) then
 		if (sobj.smart_terrain_id and sobj:smart_terrain_id() and sobj:smart_terrain_id() ~= 65535) then
 			local sm = alife():object(sobj:smart_terrain_id())
 			if (sm and sm.name and sm:name()) then

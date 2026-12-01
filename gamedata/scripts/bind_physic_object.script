@@ -46,14 +46,18 @@ class "generic_physics_binder" (object_binder)
 function generic_physics_binder:__init(obj) super(obj)
 	self.initialized = false
 	self.loaded = false
+	local ini = obj:spawn_ini()
+	self.has_drop_box = ini ~= nil and ini:section_exist("drop_box") == true
 end 
 
 function generic_physics_binder:reload(section)
 	object_binder.reload(self, section)
+	self.callbacks_set = false
 end
 
 function generic_physics_binder:reinit()
 	object_binder.reinit(self)
+	self.callbacks_set = false
 	local old_st = db.storage[self.object:id()]
 	if old_st and old_st.active_scheme then
 		log1(string.format("!!! bind_physic: reinit [%s] wiped storage (had scheme '%s')", self.object:name(), old_st.active_scheme))
@@ -63,43 +67,62 @@ function generic_physics_binder:reinit()
 end
 
 function generic_physics_binder:update(delta)
+	tracy.ZoneBeginN("physic.base")
 	object_binder.update(self, delta)
+	tracy.ZoneEnd()
 
+        tracy.ZoneBeginN("physic.section")
         if self.object:section() == "treasure_place_metka" then
         	if self.object:position():distance_to(db.actor:position()) < 15 then
 			olr.del(self.object)
         	end
         end
+        tracy.ZoneEnd()
 
 	--level.disable_vertex(self.object:level_vertex_id())
 
 	if not self.initialized and db.actor then
 	self.initialized = true
+	tracy.ZoneBeginN("physic.init")
 	xr_logic.initialize_obj(self.object, self.st, self.loaded, db.actor, modules.stype_item)        
+	tracy.ZoneEnd()
 
         -- Запускаем ассоциированный с объектом партикл.
+        tracy.ZoneBeginN("physic.particle")
         local particle = utils.cfg_get_string(self.st.ini, self.st.section_logic, "particle", self.object, false, "", nil)
         if particle ~= nil then
             self.particle = particles_object(particle)
             self.particle:play_at_pos(self.object:position())
         end
+        tracy.ZoneEnd()
 
         -- Дизаблим ассоциированный с объектом граф
+        tracy.ZoneBeginN("physic.graph")
         local graph_point_marker = utils.cfg_get_string(self.st.ini, self.st.section_logic, "graph_point_marker", self.object, false, "", nil)
         if graph_point_marker ~= nil then
             self.disable_graph_point = patrol(graph_point_marker):game_vertex_id(0)
             game_graph():accessible(self.disable_graph_point, false)
             log1("GRAPH POINT DISABLED")
         end
+        tracy.ZoneEnd()
 		 
 	end
 
-	if self.st.active_section ~= nil or (self.object:spawn_ini() ~= nil and self.object:spawn_ini():section_exist("drop_box") == true) then
+	tracy.ZoneBeginN("physic.issue")
+	if self.st.active_section ~= nil or self.has_drop_box then
+		tracy.ZoneBeginN("physic.issue_event")
 		xr_logic.issue_event(self.object, self.st[self.st.active_scheme], "update", delta)
-		self.object:set_callback(callback.hit, generic_physics_binder.hit_callback, self)
-		self.object:set_callback(callback.death, generic_physics_binder.death_callback, self)
-		self.object:set_callback(callback.use_object, generic_physics_binder.use_callback, self)
+		tracy.ZoneEnd()
+		if not self.callbacks_set then
+			self.callbacks_set = true
+			tracy.ZoneBeginN("physic.set_callback")
+			self.object:set_callback(callback.hit, generic_physics_binder.hit_callback, self)
+			self.object:set_callback(callback.death, generic_physics_binder.death_callback, self)
+			self.object:set_callback(callback.use_object, generic_physics_binder.use_callback, self)
+			tracy.ZoneEnd()
+		end
 	end
+	tracy.ZoneEnd()
     end
 
 
@@ -112,7 +135,7 @@ function generic_physics_binder:net_spawn(data)
 		db.add_sl(self.object)
 	end
 
-	if self.object:spawn_ini() ~= nil and self.object:spawn_ini():section_exist("drop_box") == true then
+	if self.has_drop_box then
 		self.box_items = xr_box.ph_item_box(self.object)
 	end
 
@@ -193,7 +216,7 @@ function generic_physics_binder:death_callback(victim, who)
         	printf("GRAPH POINT ENABLED")
     	end
 	
-	if self.object:spawn_ini() ~= nil and self.object:spawn_ini():section_exist("drop_box") == true then
+	if self.has_drop_box then
 		self.box_items:spawn_items()
 	end
     	

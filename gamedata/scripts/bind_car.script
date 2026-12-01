@@ -93,9 +93,10 @@ function car_binder:update(delta)
 				end
 				
 				if not actor_in_car[self.object:id()] then
+					local box_online = level.object_by_id(self.box_id)
 					local is_sobj_teleport = (
 						alife():object(self.box_id) ~= nil and
-						level.object_by_id(self.box_id) == nil
+						box_online == nil
 					)
 					if (is_sobj_teleport) then
 						alife():teleport_object(
@@ -106,8 +107,9 @@ function car_binder:update(delta)
 						)
 					end
 					if pos:distance_to(self.last_car_pos) > 0.01 or is_sobj_teleport then
-						if (level.object_by_id(self.box_id) ~= nil) then
-							level.object_by_id(self.box_id):set_position(pos)
+						box_online = level.object_by_id(self.box_id)
+						if box_online ~= nil then
+							box_online:set_position(pos)
 						end
 						level.add_call(
 							function()
@@ -121,8 +123,9 @@ function car_binder:update(delta)
 					end
 				end
 				
-				if (level.object_by_id(self.box_id) ~= nil) then
-					self.last_car_pos = level.object_by_id(self.box_id):position()
+				local box_online = level.object_by_id(self.box_id)
+				if box_online ~= nil then
+					self.last_car_pos = box_online:position()
 				else
 					self.last_car_pos = alife():object(self.box_id).position
 				end
@@ -162,9 +165,10 @@ function car_binder:update(delta)
 	----------------------------------------------------------------------
 	-- удаление ящика при взрыве авто	
 
-	local health = self.object:get_car() and self.object:get_car():GetfHealth()
+	local car = self.object:get_car()
+	local health = car and car:GetfHealth()
 	if health <=0 then
-		self.object:get_car():StopEngine()
+		car:StopEngine()
 		if self.death_flag == false then
 			self.death_flag = true
 			if self.object:name() == "lvl9_militar_kam_quest_kordon" then
@@ -212,9 +216,9 @@ function car_binder:update(delta)
 		end
 
 		if self.engine_on == true then
-			self.object:get_car():StartEngine()
+			car:StartEngine()
 		else
-			self.object:get_car():StopEngine()
+			car:StopEngine()
 		end
 
 		self.loaded = true
@@ -345,9 +349,9 @@ function car_binder:update(delta)
 	end
 
         ----------------------------------------------------hi_flyer-08.03.16-----------------
-        local FuelCurr = self.object:get_car():GetfFuel()
+        local FuelCurr = car:GetfFuel()
         if FuelCurr <= 0 then
-        	self.object:get_car():SetfFuel(0.001)
+        	car:SetfFuel(0.001)
         end
 
 	if this.actor_in_car[self.object:id()] then
@@ -360,34 +364,28 @@ function car_binder:update(delta)
         	end
 
 		if sr_zone_dead.get_actor_state() then
-			self.object:get_car():StopEngine()
+			car:StopEngine()
 		end
 
-		if self.object:get_car():IsActiveEngine() then
+		local engine_active = car:IsActiveEngine()
+		if engine_active then
 			if st_call == false then
 				--log1("engine start callback")
 				start_call(self.object)
 				st_call = true
 			end
-		end
-
-		if not self.object:get_car():IsActiveEngine() then
+		else
 			st_call = false
 		end
 
-		if self.object:get_car():IsActiveEngine() then
-			self.engine_on = true
-		else
-			self.engine_on = false
-		end
+		self.engine_on = engine_active
 	end
 
 	--------------------------------------------------------------------------------------
 
-	if xvars.olr[self.object:id()] then
-		if xvars.olr[self.object:id()] < 1 then
-			self.object:get_car():StopEngine()
-		end
+	local obj_id = self.object:id()
+	if xvars.olr[obj_id] and xvars.olr[obj_id] < 1 then
+		car:StopEngine()
 	end
 
 	--------------------------------------------------------------------------------------

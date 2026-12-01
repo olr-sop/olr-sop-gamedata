@@ -554,31 +554,52 @@ actor_theme = {
 									   xr_sound.get_safe_sound_object([[device\detectors\geiger_6]]) }}
 }
    										
+-- script_sound.ltx is static; cache line_exist/r_string by section+key so a
+-- theme load does not hit the INI engine for every NPC.
+local ltx_line_cache = {}
+
+local function ltx_line(section, key)
+	local k = section .. "|" .. key
+	local v = ltx_line_cache[k]
+	if v == nil then
+		if snd_ini:line_exist(section, key) then
+			v = snd_ini:r_string(section, key)
+		else
+			v = false
+		end
+		ltx_line_cache[k] = v
+	end
+	return v or nil
+end
+
 function select_sound_from_ltx(obj, section, ltx)
 --	1. проверка по story_id
-	local c = obj:story_id()
-	if ltx:line_exist(section, utils.to_str(c)) then
-		return ltx:r_string(section, utils.to_str(c))
+	local c = utils.to_str(obj:story_id())
+	local v = ltx_line(section, c)
+	if v then
+		return v
 	end
 
 --	2. проверка по npc_profile
 	c = obj:profile_name()
-	if ltx:line_exist(section, c) then
-		return ltx:r_string(section, c)
+	if c then
+		v = ltx_line(section, c)
+		if v then
+			return v
+		end
 	end
 
 --	3. проверка по character_community
 	c = obj:character_community()
-	if ltx:line_exist(section, c) then
-		return ltx:r_string(section, c)
+	if c then
+		v = ltx_line(section, c)
+		if v then
+			return v
+		end
 	end
-	
+
 --	4. загрузка дефолта
-	if ltx:line_exist(section, "stalker") then
-		return ltx:r_string(section, "stalker")
-	else
-		return nil
-	end
+	return ltx_line(section, "stalker")
 end
 
 -----------------------------------------------------------------------------------------------------------------------------------
@@ -627,7 +648,10 @@ local function load_sound_from_ltx(obj, name, tbl)
 		snd_warn_missing(name, nil, nil, nil)
 	end
 	if snd_ini:section_exist(name.."_rnd") then
+		tracy.ZoneBeginN("sound.theme_select")
+		tracy.ZoneText(name .. "_rnd " .. obj:name())
 		local s = select_sound_from_ltx(obj, name.."_rnd", snd_ini)
+		tracy.ZoneEnd()
 		if s then
 			local flag, path = check_prefix(s)
 			if flag == "0" then
@@ -637,7 +661,10 @@ local function load_sound_from_ltx(obj, name, tbl)
 
 			--printf("NPC[%s] flag[%s] prefix[%s] path[%s]", obj:name(), flag, obj:sound_prefix(), path)
 			local use_prefix = obj:sound_prefix()
+			tracy.ZoneBeginN("sound.theme_add")
+			tracy.ZoneText(name .. "_rnd " .. tostring(path) .. " " .. tostring(use_prefix))
 			local cnt = obj:add_sound(path, nstl, snd_type.talk, 2, 1, tbl.rnd_id)
+			tracy.ZoneEnd()
 			tbl.max_ids[obj:id()].rnd_max = cnt
 			if cnt == nil or cnt == 0 then
 				snd_warn_missing(name, name.."_rnd", path, use_prefix)
@@ -649,7 +676,10 @@ local function load_sound_from_ltx(obj, name, tbl)
 		end
 	end
 	if snd_ini:section_exist(name.."_seq") then
+		tracy.ZoneBeginN("sound.theme_select")
+		tracy.ZoneText(name .. "_seq " .. obj:name())
 		local s = select_sound_from_ltx(obj, name.."_seq", snd_ini)
+		tracy.ZoneEnd()
 		if s then
 			local flag, path = check_prefix(s)
 			if flag == "0" then
@@ -659,7 +689,10 @@ local function load_sound_from_ltx(obj, name, tbl)
 
 			--printf("NPC[%s] flag[%s] prefix[%s] path[%s]", obj:name(), flag, obj:sound_prefix(), path)
 			local use_prefix = obj:sound_prefix()
+			tracy.ZoneBeginN("sound.theme_add")
+			tracy.ZoneText(name .. "_seq " .. tostring(path) .. " " .. tostring(use_prefix))
 			local cnt = obj:add_sound(path, nstl, snd_type.talk, 2, 1, tbl.into_id)
+			tracy.ZoneEnd()
 			tbl.max_ids[obj:id()].into_max = cnt
 			tbl.max_ids[obj:id()].into_cycled = true
 			if cnt == nil or cnt == 0 then
@@ -672,7 +705,10 @@ local function load_sound_from_ltx(obj, name, tbl)
 		end
 	end
 	if snd_ini:section_exist(name.."_single") then
+		tracy.ZoneBeginN("sound.theme_select")
+		tracy.ZoneText(name .. "_single " .. obj:name())
 		local s = select_sound_from_ltx(obj, name.."_single", snd_ini)
+		tracy.ZoneEnd()
 		if s then
 			local flag, path = check_prefix(s)
 			if flag == "0" then
@@ -682,7 +718,10 @@ local function load_sound_from_ltx(obj, name, tbl)
 
 			--printf("NPC[%s] flag[%s] prefix[%s] path[%s]", obj:name(), flag, obj:sound_prefix(), path)
 			local use_prefix = obj:sound_prefix()
+			tracy.ZoneBeginN("sound.theme_add")
+			tracy.ZoneText(name .. "_single " .. tostring(path) .. " " .. tostring(use_prefix))
 			local cnt = obj:add_sound(path, nstl, snd_type.talk, 2, 1, tbl.into_id)
+			tracy.ZoneEnd()
 			tbl.max_ids[obj:id()].into_max = cnt
 			tbl.max_ids[obj:id()].into_cycled = false
 			if cnt == nil or cnt == 0 then
@@ -698,8 +737,13 @@ end
 
 -- [OLR] Идемпотентная загрузка одной темы для NPC: вызывается из xr_sound.
 function ensure_theme(npc, name)
+	tracy.ZoneBeginN("sound.ensure_theme")
+	tracy.ZoneText(npc:name() .. " " .. tostring(name))
 	local v = theme[name]
-	if v == nil then return end
+	if v == nil then
+		tracy.ZoneEnd()
+		return
+	end
 	if v.types == nil then
 		if v.max_ids ~= nil and v.max_ids[npc:id()] == nil then
 			local t0 = time_global()
@@ -715,10 +759,197 @@ function ensure_theme(npc, name)
 			end
 		end
 	end
+	tracy.ZoneEnd()
 end
 
 function load_sound(obj)
 	-- [OLR] Оставлено только создание записи в db.sound; темы подгружаются
 	-- лениво в xr_sound (set_sound / play_sound / get_last_IDS).
 	db.sound[obj:id()] = {}
+end
+
+-------------------------------------------------------------------------------
+-- [OLR] Background prefetch of sound sources.
+--
+-- The first add_sound()/sound_object() for a theme parses every matching OGG
+-- header and can cost 10-20 ms. level.prefetch_sound() loads only the source
+-- header; PCM data stays in the fixed sound cache. Build a queue from
+-- script_sound.ltx and ph_snd_themes at game start and process it with a
+-- small time budget from xr_sound.update_actor().
+-------------------------------------------------------------------------------
+local prefetch_queue = {}
+local prefetch_index = 1
+local prefetch_built = false
+local prefetch_seen = {}
+local PREFETCH_MAX_COUNT = 64
+local PREFETCH_PER_FRAME = 1
+prefetch_enabled = true
+
+-- Keep in sync with <snd_config> in config/gameplay/npc_simulation/*.xml.
+local prefetch_voice_prefixes = {
+	"characters_voice\\human_01\\stalker\\",
+	"characters_voice\\human_02\\stalker\\",
+	"characters_voice\\human_01\\",
+	"characters_voice\\human_01\\zombied\\",
+	"characters_voice\\human_01\\military\\",
+	"characters_voice\\human_02\\military\\",
+}
+
+local function prefetch_cb(name)
+	if string.find(name, ",", 1, true) then
+		for p in string.gmatch(name, "[^,]+") do
+			level.prefetch_sound(p)
+		end
+	else
+		level.prefetch_sound(name)
+	end
+end
+
+local function prefetch_add(prefix, max_count)
+	local key = prefix .. "|" .. tostring(max_count)
+	if prefetch_seen[key] then return end
+	prefetch_seen[key] = true
+	prefetch_queue[#prefetch_queue + 1] = { prefix = prefix, max_count = max_count }
+end
+
+local function prefetch_add_paths(base_prefix, path)
+	for p in string.gmatch(path, "[^,]+") do
+		p = string.gsub(p, "^%s+", "")
+		p = string.gsub(p, "%s+$", "")
+		if p ~= "" then
+			prefetch_add(base_prefix .. p, PREFETCH_MAX_COUNT)
+		end
+	end
+end
+
+local function prefetch_add_theme(section)
+	if not snd_ini:section_exist(section) then return end
+	local n = snd_ini:line_count(section)
+	for i = 0, n - 1 do
+		local _, _, value = snd_ini:r_line(section, i, "", "")
+		if type(value) == "string" then
+			value = string.gsub(value, "^%s+", "")
+			local head = string.sub(value, 1, 2)
+			if head == "0," or head == "1," then
+				local flag, path = check_prefix(value)
+				if path ~= nil and path ~= "" then
+					if flag == "0" then
+						prefetch_add_paths("characters_voice\\", path)
+					else
+						for _, prefix in ipairs(prefetch_voice_prefixes) do
+							prefetch_add_paths(prefix, path)
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+local function prefetch_add_static(entry)
+	if type(entry) == "string" then
+		prefetch_add(entry, 0)
+	elseif type(entry) == "table" then
+		-- A nested table is a stereo pair; the engine appends _r/_l.
+		for _, p in ipairs(entry) do
+			if type(p) == "string" then
+				prefetch_add(p, 0)
+				prefetch_add(p .. "_r", 0)
+				prefetch_add(p .. "_l", 0)
+			end
+		end
+	end
+end
+
+function prefetch_init()
+	prefetch_queue = {}
+	prefetch_index = 1
+	prefetch_seen = {}
+	prefetch_built = true
+
+	-- ph_snd_themes are direct sound_object() paths, without a voice prefix.
+	for _, list in pairs(ph_snd_themes) do
+		if type(list) == "table" then
+			for _, entry in ipairs(list) do
+				prefetch_add_static(entry)
+			end
+		elseif type(list) == "string" then
+			prefetch_add(list, 0)
+		end
+	end
+
+	-- sr_sound scheme paths (ambient creaks, random outdoor sounds).
+	if sr_sound and sr_sound.get_sound_paths then
+		for _, list in pairs(sr_sound.get_sound_paths()) do
+			if type(list) == "table" then
+				for _, p in ipairs(list) do
+					if type(p) == "string" then
+						prefetch_add(p, 0)
+					end
+				end
+			end
+		end
+	end
+
+	-- NPC voice themes loaded through add_sound().
+	for name, v in pairs(theme) do
+		if type(v) == "table" then
+			if v.types == nil then
+				prefetch_add_theme(name .. "_rnd")
+				prefetch_add_theme(name .. "_seq")
+				prefetch_add_theme(name .. "_single")
+			else
+				for k, tt in pairs(v.types) do
+					if type(tt) == "table" then
+						prefetch_add_theme(k .. "_rnd")
+						prefetch_add_theme(k .. "_seq")
+						prefetch_add_theme(k .. "_single")
+					end
+				end
+			end
+		end
+	end
+end
+
+function prefetch_warmup(max_ms)
+	if not prefetch_built or not prefetch_enabled then return end
+	local t0 = time_global_async()
+	while prefetch_built do
+		local item = prefetch_queue[prefetch_index]
+		if item == nil then
+			prefetch_queue = {}
+			prefetch_built = false
+			return
+		end
+		prefetch_index = prefetch_index + 1
+		level.iterate_sounds(item.prefix, item.max_count, prefetch_cb)
+		if time_global_async() - t0 >= max_ms then
+			return
+		end
+	end
+end
+
+function prefetch_step()
+	if not prefetch_built or not prefetch_enabled then return end
+	tracy.ZoneBeginN("sound.prefetch")
+	tracy.ZoneText(tostring(#prefetch_queue - prefetch_index + 1))
+	local budget = PREFETCH_PER_FRAME
+	local t0 = time_global_async()
+	while budget > 0 do
+		local item = prefetch_queue[prefetch_index]
+		if item == nil then
+			prefetch_queue = {}
+			prefetch_built = false
+			tracy.ZoneEnd()
+			return
+		end
+		prefetch_index = prefetch_index + 1
+		tracy.ZoneText(item.prefix)
+		level.iterate_sounds(item.prefix, item.max_count, prefetch_cb)
+		budget = budget - 1
+		if time_global_async() - t0 >= 1 then
+			break
+		end
+	end
+	tracy.ZoneEnd()
 end

@@ -65,7 +65,6 @@ function actor_binder:net_spawn(data)
 	-- Загружаем настройки дропа
 	death_manager.init_drop_settings()
 
-	core.tc("actor_net_spawn")
 	olr.actor_net_spawn()
 
 	if (news_main) then
@@ -79,6 +78,9 @@ function actor_binder:net_spawn(data)
 
 	if xvars.chang_lev ~= level.name() then
 		xvars.chang_lev = level.name()
+		if amk_offline_alife and amk_offline_alife.update_trade then
+			amk_offline_alife.update_trade()
+		end
 		olr.change_level()
 	end
 	
@@ -396,7 +398,6 @@ function actor_binder:obj_to_ruck(obj)
 end
 
 function actor_binder:obj_to_slot(obj)
-	core.tc("on_item_slot", obj)
 	olr.to_slot(obj)
 end
 
@@ -544,8 +545,6 @@ function actor_binder:on_item_take (obj)
 
     level_tasks.proceed(self.object)
 
-	core.tc("on_item_take", obj)
-
 	olr_wep_sound.on_take(obj)
 
 	olr_on_take.on_take(obj)
@@ -581,8 +580,6 @@ function actor_binder:on_item_drop (obj)
 
 	olr_items_drop.drop_item(obj)
 
-	core.tc("on_item_drop", obj)
-
 	--event("actor_item_drop"):trigger({obj = obj})
 	
 	--if db.actor:has_info("ui_inventory") then
@@ -593,7 +590,6 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 function actor_binder:use_obj(obj) 
 	olr.on_use(obj)
-	core.tc("on_item_use", obj)
 	-- Для анабиотика (надо или нет сами решите, для примера повесил на энергос)
 	--[[
 	if obj:section() == "energy_drink" then
@@ -674,6 +670,7 @@ function actor_binder:on_item_volume_exceeded(item, cur_volume, max_volume)
 end
 
 function actor_binder:update(delta)
+	if news_main and news_main.update_death_queue then news_main.update_death_queue() end
 	local tostr = tostring
 	if db.actor == nil then
 		return
@@ -811,7 +808,7 @@ function actor_binder:update(delta)
 
 	amk.on_actor_upade()
 	olr_debug.upd()
-	core.tc("actor_update", delta)
+	if olr_ui_inv_acinfo then olr_ui_inv_acinfo.update(delta) end
 
 	-- Отложенное удаление патронов погибших NPC
 	death_manager.release_deferred_ammo()
@@ -882,8 +879,6 @@ function actor_binder:save(packet)
 
 	--printf("actor_binder:save(): self.object:name()='%s'", self.object:name())
 	object_binder.save(self, packet)
-
-	core.tc("actor_save",packet)
 
 	--local pos_before
 

@@ -43,21 +43,19 @@ end
 function kampfire_binder:update(delta)
 	object_binder.update(self, delta)
 	if db.actor then
-	
-		if self.object:position():distance_to(db.actor:position()) <= 4 then
-			actor_near_kampfire = true
-		else
-			actor_near_kampfire = false
-		end
-		
-		if (self.object:position():distance_to_sqr(db.actor:position()) <= 1.5) and kamp_current_id ~= self.object:id() then
+		local pos = self.object:position()
+		local d2 = pos:distance_to_sqr(db.actor:position())
+		actor_near_kampfire = d2 <= 16
+
+		local id = self.object:id()
+		if d2 <= 1.5 and kamp_current_id ~= id then
 			if not db.actor:has_info("cooking_wnd") then
-				kamp_current_id = self.object:id()
+				kamp_current_id = id
 				db.actor:give_info_portion("cooking_wnd")
 				hud:AddCustomStatic("cooking_static", true)
 				hud:GetCustomStatic("cooking_static"):wnd():SetTextST("cooking_use")
 			end
-		elseif (kamp_current_id == self.object:id()) and (self.object:position():distance_to_sqr(db.actor:position()) >= 1.5) then		
+		elseif kamp_current_id == id and d2 >= 1.5 then
 			kamp_current_id = 0
 			if db.actor:has_info("cooking_wnd") then
 				db.actor:disable_info_portion("cooking_wnd")

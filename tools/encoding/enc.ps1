@@ -8,7 +8,7 @@
 
   Policy (relative to the repository root):
     gamedata/shaders/**  -> UTF-8 (preferred)
-    gamedata/**          -> Windows-1251 (CP1251)
+    gamedata/**          -> Windows-1251 (CP1251), declarations must match the bytes
     everything else      -> UTF-8
 
   Commands:
@@ -115,7 +115,6 @@ function Get-RelPath([string]$FullPath) {
 function Get-PolicyEncoding([string]$FullPath) {
     $rel = (Get-RelPath $FullPath).ToLowerInvariant()
     if ($rel -match '^gamedata/shaders/') { return 'utf8' }
-    if ($rel -match '^gamedata/config/text/eng/') { return 'utf8' }
     if ($rel -match '^gamedata/') { return 'cp1251' }
     return 'utf8'
 }
@@ -301,6 +300,7 @@ Usage:
   enc.ps1 restore  <file> -Reference <file> [-Write] [-Backup] [-IncludeQuestionMarks] [-Json]
 
 Policy: gamedata/shaders/** -> UTF-8; other gamedata text -> CP1251; rest -> UTF-8.
+        XML declarations must match the bytes (windows-1251 for CP1251 files).
 Dry-run is the default for convert and restore. -Write applies changes.
 '@
 }
@@ -432,9 +432,15 @@ function Invoke-Grep {
     if ($total -ge $Max) { "--- truncated at $Max matches ---" }
 }
 
+function Get-XmlDeclarationLabel([string]$Path, [string]$Target) {
+    if ([IO.Path]::GetExtension($Path).ToLowerInvariant() -ne '.xml') { return $null }
+    if ($Target -eq 'utf8' -or $Target -eq 'utf8bom') { return 'UTF-8' }
+    return 'windows-1251'
+}
+
 function Update-XmlDeclaration([string]$Text, [string]$Path, [string]$Target) {
-    if ([IO.Path]::GetExtension($Path).ToLowerInvariant() -ne '.xml') { return $Text }
-    $label = if ($Target -eq 'utf8' -or $Target -eq 'utf8bom') { 'UTF-8' } else { 'windows-1251' }
+    $label = Get-XmlDeclarationLabel $Path $Target
+    if ($null -eq $label) { return $Text }
     $pattern = '(?i)(<\?xml[^>]*encoding\s*=\s*["''])([^"'']+)(["''])'
     if ($Text -match $pattern) {
         return [regex]::Replace($Text, $pattern, ('${1}' + $label + '${3}'), 1)
@@ -458,7 +464,8 @@ function Invoke-FixXml {
         $back = $encObj.GetString($bytes)
         if ($back -ne $normalized) { "LOSSY: $($info.RelPath)"; continue }
         $changed++
-        "FIX XML: $($info.RelPath) -> $declTarget"
+        $label = Get-XmlDeclarationLabel $f.FullName $declTarget
+        "FIX XML: $($info.RelPath) -> $label"
         if ($Write) {
             if ($Backup) { $null = Save-Backup $f.FullName }
             Write-Atomic $f.FullName $bytes

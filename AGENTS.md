@@ -8,7 +8,7 @@ Game runtime and gamedata for **Oblivion Lost Remake**: X-Ray 1.6, Lua 5.1 (LuaJ
 
 ## 2. Golden rules
 
-- **Encoding is the first hazard.** Gamedata is Windows-1251, except shaders and English localization under `config/text/eng/`, which are UTF-8. Use `tools/encoding/enc.ps1` for every read, search and write; direct UTF-8 writes corrupt the game text.
+- **Encoding is the first hazard.** Gamedata is Windows-1251, except shaders, which are UTF-8. Use `tools/encoding/enc.ps1` for every read, search and write; direct UTF-8 writes corrupt the game text.
 - **Run only on explicit request.** The default is that the user runs the game, `luac`, editors and packing tools. Run them only when the user explicitly asks for that specific command.
 - **Spec before code, always.** Start every task with the spec preflight. Use a full OpenSpec change for large, risky or contract-changing work; track small local features, fixes, small refactors and config/text work in git (section 8).
 - **No blind mass edits.** Convert or rewrite only files inside the current change scope.
@@ -19,11 +19,13 @@ Game runtime and gamedata for **Oblivion Lost Remake**: X-Ray 1.6, Lua 5.1 (LuaJ
 | Area | Encoding |
 | --- | --- |
 | `gamedata/shaders/**` (`.ps`, `.vs`, `.s`, `.h`) | **UTF-8** (preferred; may contain Cyrillic comments) |
-| `gamedata/config/text/eng/**` | **UTF-8** (other languages), declaration `encoding="UTF-8"` |
+| `gamedata/config/text/eng/**` | **Windows-1251**, declaration `encoding="windows-1251"` |
 | `gamedata/config/text/rus/**` | **Windows-1251**, declaration `encoding="windows-1251"` |
 | Other text under `gamedata/**` (`.script`, `.ltx`, `.xml`, `.txt`, ...) | **Windows-1251** |
 
 Pure ASCII is valid in both and needs no conversion. UTF-8 BOM is unwanted.
+
+XML declarations must match the bytes. TinyXML takes a character length from `utf8ByteTable` without validating continuation bytes, so a UTF-8 declaration over CP1251 text can swallow the closing `<` and fail with `Error reading end tag`; keep `windows-1251` in CP1251 files.
 
 `tools/encoding/enc.ps1` is the only supported entry point:
 
@@ -33,7 +35,7 @@ pwsh tools/encoding/enc.ps1 detect <file>                     # classify one fil
 pwsh tools/encoding/enc.ps1 read <file> -Lines 40             # correct UTF-8 output
 pwsh tools/encoding/enc.ps1 grep <dir> "<regex>" -Max 20      # mixed-encoding search
 pwsh tools/encoding/enc.ps1 write <target> -FromPath <utf8>   # write in policy encoding
-pwsh tools/encoding/enc.ps1 fix-xml gamedata -Write          # align XML declarations with bytes
+pwsh tools/encoding/enc.ps1 fix-xml gamedata -Write          # align XML declarations with the bytes
 pwsh tools/encoding/enc.ps1 convert <path> -Write -Backup     # re-encode with round-trip check
 pwsh tools/encoding/enc.ps1 restore <ltx> -Reference <clean> -Write -Backup
 ```
@@ -56,7 +58,7 @@ pwsh tools/encoding/enc.ps1 restore <ltx> -Reference <clean> -Write -Backup
 | `gamedata/config/gameplay/` | NPC profiles and levels, dialogs, supplies, simulation, infoportions. |
 | `gamedata/config/environment/` | Weather, environment events, surge/blowout tuning. |
 | `gamedata/config/ui/` | XML UI layouts. |
-| `gamedata/config/text/rus/`, `text/eng/` | Localized strings: `rus` is CP1251, `eng` is UTF-8. |
+| `gamedata/config/text/rus/`, `text/eng/` | Localized strings: both are CP1251 with a matching XML declaration. |
 | `gamedata/config/models/` | Model and destruction configs. |
 | `gamedata/config/mp/` | Multiplayer configs. |
 | `gamedata/config/pda_dialogs/` | PDA dialog data. |
@@ -96,7 +98,7 @@ pwsh tools/encoding/enc.ps1 restore <ltx> -Reference <clean> -Write -Backup
 
 - LTX sections inherit with `[section]:parent`; always check the include chain from `system.ltx` before assuming a value is final.
 - `gamedata/config/scripts/` holds LTX state machines and smart-terrain logic. Lua scripts are only in `gamedata/scripts/`.
-- The `encoding=` attribute in XML declarations is read by TinyXML. It **must match the bytes**: `windows-1251` for CP1251 files, `UTF-8` for English localization under `config/text/eng/`. A mismatch makes the parser fail or misread text. Use `enc.ps1 fix-xml` after conversion.
+- The `encoding=` attribute in XML declarations is read by TinyXML and **must match the bytes**: `windows-1251` for CP1251 files, `UTF-8` only for genuinely UTF-8 files. A UTF-8 declaration over CP1251 text can make TinyXML swallow a closing `<` (`Error reading end tag`). Use `enc.ps1 fix-xml` after conversion.
 - Spawn editing: only `gamedata/spawns/olr.spawn` is tracked. Do not add temporary spawn files.
 - A config change is incomplete until the affected values are checked in game by the user.
 

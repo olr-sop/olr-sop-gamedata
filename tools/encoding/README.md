@@ -15,13 +15,17 @@ PowerShell 7. If script execution is blocked in Windows PowerShell, run it with
 | Area | Encoding |
 | --- | --- |
 | `gamedata/shaders/**` (`.ps`, `.vs`, `.s`, `.h`) | **UTF-8** (preferred) |
-| `gamedata/config/text/eng/**` (other languages) | **UTF-8**, declaration `encoding="UTF-8"` |
+| `gamedata/config/text/eng/**` (other languages) | **Windows-1251**, declaration `encoding="windows-1251"` |
 | `gamedata/config/text/rus/**` | **Windows-1251**, declaration `encoding="windows-1251"` |
 | Other text under `gamedata/**` (`.script`, `.ltx`, `.xml`, `.txt`, ...) | **Windows-1251** |
 | Everything else in the repo (`docs/`, `tools/`, markdown) | **UTF-8** |
 
 Pure ASCII is valid in both encodings and is left alone. A UTF-8 BOM is
 unwanted for shaders; the tool strips it on conversion.
+
+XML declarations must match the bytes. TinyXML takes a character length from
+`utf8ByteTable` without validating continuation bytes, so a UTF-8 declaration
+over CP1251 text can swallow a closing `<` and fail with `Error reading end tag`.
 
 ## Commands
 

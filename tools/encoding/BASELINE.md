@@ -2,7 +2,8 @@
 
 Generated: 2026-11-18 23:30 after normalization.
 
-Current policy: CP1251 for gamedata except `shaders/**` and `config/text/eng/**` (UTF-8).
+Current policy: CP1251 for all gamedata text except `shaders/**`, which is UTF-8.
+XML declarations match the bytes (`windows-1251` for CP1251 files).
 The pre-normalization audit is kept in `BASELINE-before.md`.
 
 ```text

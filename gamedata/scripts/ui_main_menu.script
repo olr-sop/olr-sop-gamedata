@@ -133,10 +133,14 @@ function main_menu:InitControls()
 	self.shniaga = xml:InitMMShniaga("shniaga_wnd",self)
 	
 	if level.present() then
-		if db.actor ~= nil and db.actor:alive() then
-			menu_type = "main_loaded"
+		if IsGameTypeSingle() then
+			if db.actor ~= nil and db.actor:alive() then
+				menu_type = "main_loaded"
+			else
+				menu_type = "main_dead"
+			end
 		else
-			menu_type = "main_dead"
+			menu_type = "main_mp"
 		end
 	else
 		menu_type = "main"
@@ -303,7 +307,7 @@ function main_menu:OnLanguageItemClicked()
 end
 
 function main_menu:ShowTabs(menu_type)
-	if menu_type == "main" or menu_type == "main_loaded" or menu_type == "main_dead" then
+	if menu_type == "main" or menu_type == "main_loaded" or menu_type == "main_dead" or menu_type == "main_mp" then
 		self.btn_novice:Show(false)
 		self.btn_stalker:Show(false)
 		self.btn_veteran:Show(false)
@@ -317,16 +321,16 @@ function main_menu:ShowTabs(menu_type)
 		self.btn_back:Enable(false)
 
 		self.btn_new_game:Show(menu_type == "main")
-		self.btn_multiplayer:Show(menu_type == "main")
+		self.btn_multiplayer:Show(menu_type == "main" or menu_type == "main_mp")
 		self.btn_credits:Show(true)
-		self.btn_quit_to_mm:Show(menu_type == "main_loaded" or menu_type == "main_dead")
-		self.btn_ret:Show(menu_type == "main_loaded")
+		self.btn_quit_to_mm:Show(menu_type == "main_loaded" or menu_type == "main_dead" or menu_type == "main_mp")
+		self.btn_ret:Show(menu_type == "main_loaded" or menu_type == "main_mp")
 
 		self.btn_new_game:Enable(menu_type == "main")
-		self.btn_multiplayer:Enable(menu_type == "main")
+		self.btn_multiplayer:Enable(menu_type == "main" or menu_type == "main_mp")
 		self.btn_credits:Enable(true)
-		self.btn_quit_to_mm:Enable(menu_type == "main_loaded" or menu_type == "main_dead")
-		self.btn_ret:Enable(menu_type == "main_loaded")
+		self.btn_quit_to_mm:Enable(menu_type == "main_loaded" or menu_type == "main_dead" or menu_type == "main_mp")
+		self.btn_ret:Enable(menu_type == "main_loaded" or menu_type == "main_mp")
 		
 		if menu_type == "main_dead" then
 			if self.changed_pos == false then
@@ -361,13 +365,13 @@ function main_menu:ShowTabs(menu_type)
 				self.changed_pos = true
 			end
 		end
-		self.btn_load:Show(true)
-		self.btn_lastsave:Show(true)
+		self.btn_load:Show(menu_type ~= "main_mp")
+		self.btn_lastsave:Show(menu_type ~= "main_mp")
 		self.btn_options:Show(true)
 		self.btn_quit:Show(true)
 
-		self.btn_load:Enable(true)
-		self.btn_lastsave:Enable(self.shniaga:HasLastSave())
+		self.btn_load:Enable(menu_type ~= "main_mp")
+		self.btn_lastsave:Enable(menu_type ~= "main_mp" and self.shniaga:HasLastSave())
 		self.btn_options:Enable(true)
 		self.btn_quit:Enable(true)
 

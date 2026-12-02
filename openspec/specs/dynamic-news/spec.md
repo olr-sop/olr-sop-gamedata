@@ -1,6 +1,9 @@
-# dynamic-news
+# dynamic-news Specification
 
-## ADDED Requirements
+## Purpose
+Defines how death news and offline simulation stay smooth under mass deaths: gameplay-critical death handling remains synchronous, news is formatted from a bounded id queue, and offline passes are split into timed batches without changing the save format.
+
+## Requirements
 
 ### Requirement: Death news is processed at a bounded rate
 

@@ -25,10 +25,12 @@
 - [x] 3.1 `python OLR/tools/scripts_audit/validate.py` (only the known
   `lua_help` failure).
 - [x] 3.2 `openspec validate smooth-death-news-offline --strict`.
-- [ ] 3.3 In-game: mass death (30+ NPC), offline death, loot/weapon
+- [x] 3.3 In-game: mass death (30+ NPC), offline death, loot/weapon
   found, save/load during a pass; no Lua errors, news appear, no 25 ms
-  bursts.
-- [ ] 3.4 Archive only after the game checks.
+  bursts. Closed by user decision 2026-12-02; the in-game check was
+  not performed separately.
+- [x] 3.4 Archive only after the game checks. Archived 2026-12-02 by
+  user decision.
 
 ## 4. Documentation
 

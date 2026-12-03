@@ -2877,18 +2877,6 @@ end
 function killers_specops_go()
 	olr.kill_mon_in_radius(db.actor:position(), 100)
 	olr.info("cutcsene_dolg_killers_major")
-	for ind = 1, 2 do
-		olr.spawn_on_obj("sim_respawn_killer_veteran", "lvl4_darkdolina_space_restrictor_0000")
-		olr.spawn_on_obj("sim_respawn_duty_regular", "lvl4_darkdolina_space_restrictor_0000")
-	end
-	for ind = 1, 2 do
-		olr.spawn_on_obj("sim_respawn_killer_sniper", "lvl4_darkdolina_respawn_0001")
-		olr.spawn_on_obj("sim_respawn_duty_veteran", "lvl4_darkdolina_respawn_0001")
-	end
-	for ind = 1, 2 do
-		olr.spawn_on_obj("sim_respawn_killer_sniper", "lvl4u_darklab_physic_object_0376")
-		olr.spawn_on_obj("sim_respawn_duty_veteran", "lvl4u_darklab_physic_object_0376")
-	end
 	news_manager.send_tip(db.actor, game.translate_string("killers_specops_go_0"), 10, "unknown", 9000)
 	news_manager.send_tip(db.actor, game.translate_string("killers_specops_go_1"), 15, "killer", 9000)
 	olr_timers.st_timer("vorglaz_killers_spawn", 32, "nick.vorglaz_killers_spawn()")	
@@ -3021,98 +3009,10 @@ function kravcov_brother_killer_start_two()
 	news_manager.send_tip(db.actor, "kravcov_brother_killer_start_two_0", nil, "dolg_exo", 15000, nil, nil, true, "bar_major_kravcov_name")
 end
 
-function rnd_vis_killers()
-	-- Таблица с данными для каждого сталкера
-	local stalkers_data = {
-		["val_killer_base_guard_001"] = {
-			weapon = "wpn_akms",
-			ammo = {"ammo_5.45x39_fmj", 10},
-			name = "st_nick_character_name_s207"
-		},
-		["val_killer_base_guard_002"] = {
-			weapon = "wpn_fn2000",
-			name = "st_nick_character_name_k652"
-		},
-		["val_killer_base_guard_003"] = {
-			weapon = "wpn_g36",
-			name = "st_nick_character_name_r788"
-		},
-		["val_killer_base_guard_004"] = {
-			weapon = "wpn_lr300",
-			name = "st_nick_character_name_r358"
-		},
-		["val_killer_base_guard_008"] = {
-			weapon = "wpn_mp5",
-			name = "st_nick_character_name_s678"
-		},
-		["val_killer_base_guard_006"] = {
-			weapon = "wpn_mp5",
-			name = "st_nick_character_name_r671"
-		},
-		["val_killer_base_guard_005"] = {
-			weapon = "wpn_g36",
-			name = "st_nick_character_name_k138"
-		},
-		["val_killer_base_guard_007"] = {
-			weapon = "wpn_g36",
-			name = "st_nick_character_name_p227"
-		}
-	}
-
-	-- Возможные визуалы
-	local visuals = {
-		[[actors\killer\killer_antigas]],
-		[[actors\killer\killer_hood_mask]],
-		[[actors\killer\killer_hood_01]],
-		[[actors\killer\killer_hood_02]],
-		[[actors\killer\killer_hood_03]],
-		[[actors\killer\killer_hood_04]],
-		[[actors\killer\killer_no_hood_mask]]
-	}
-
-	local sim = alife()
-	
-	-- Обрабатываем всех сталкеров на уровне
-	for id = 1, 65534 do
-		local obj = sim:object(id)
-		if obj and IsStalker(obj) then
-			local gvid = obj.m_game_vertex_id
-			if game_graph():valid_vertex_id(gvid) then
-				if sim:level_name(game_graph():vertex(gvid):level_id()) == "l04_darkvalley" then
-					local stalker_name = obj:name()
-					local data = stalkers_data[stalker_name]
-					
-					if data then
-						-- Создаём оружие и патроны
-						if data.weapon then
-							sim:create(data.weapon, obj.position, obj.m_level_vertex_id, obj.m_game_vertex_id, obj.id)
-						end
-						if data.ammo then
-							sim:create_ammo(data.ammo[1], obj.position, obj.m_level_vertex_id, obj.m_game_vertex_id, obj.id, data.ammo[2])
-						end
-						
-						-- Устанавливаем имя и визуал
-						local pk = get_netpk(obj, 1)
-						if pk:isOk() then
-							local pk_data = pk:get()
-							if data.name then
-								pk_data.character_name = game.translate_string(data.name)
-							end
-							pk_data.visual_name = visuals[math.random(#visuals)]
-							pk:set(pk_data)
-						end
-					end
-				end
-			end
-		end
-	end
-end
-
 function dolina_killers_acessss()
 	local snd_obj = xr_sound.get_safe_sound_object([[characters_voice\scenario\darkvalley\killers\radio_speech]])
 	snd_obj:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0)
 	news_manager.send_tip(db.actor, game.translate_string("dolina_killers_acessss_0"), nil, "killer", 39000)
-	olr.del_by_name("dolg_zone_0001")
 	local sobj = alife():object("lvl4_darkdolina_physic_object_0361")
 	if sobj then
 		olr.add_spot(sobj.id, "eliminate_lager_location", game.translate_string("dolina_killers_acessss_map"))
@@ -12193,7 +12093,6 @@ function volk_sasesc_bar()
 	db.actor:change_actor_sleep(-0.5)
 	olr.del_by_name("lvl2_garbage_stalker_0055")
 	olr.del_by_name("val_duty_boar_dead")
-	olr.del_by_name("val_killer_leader_dead")
 	nick.actor_set_stolkir()
 end
 
@@ -12906,7 +12805,7 @@ function slizen()
 	news_manager.send_tip(db.actor, game.translate_string("slizen"), nil, "unknown", 20000, nil, nil, false)
 	local snd_obj = xr_sound.get_safe_sound_object([[characters_voice\scenario\darkvalley\slugs\slugs_message]])
 	snd_obj:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0)
-	olr.del_by_name("val_killer_captured_brother_bar")
+	olr.del_by_name("bar_killer_captured_brother")
 	olr_timers.st_timer("dolg_pro_slizeny", 19, "nick.dolg_pro_slizeny()")
 end
 

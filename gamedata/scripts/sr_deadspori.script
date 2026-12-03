@@ -12,7 +12,6 @@ active = sr_deadspori
 [sr_deadspori]
 ]]
 
-local state_nowhere = 0 -- схема только что включилась
 local state_inside = 1 -- актер внутри
 local state_outside = 2 -- актер снаружи
 
@@ -27,19 +26,25 @@ class "action_deadspori"
 function action_deadspori:__init(obj, storage)
 	self.object = obj
 	self.st = storage
-	self.hit_timer = 0
+	self.state = state_outside
 	self.pp_effector_active = false
 	self.warn_shown = false
 end
 
 function action_deadspori:reset_scheme()
-	self.state = state_nowhere
+	-- reset/load не должен вызывать zone_leave: актор мог вообще не быть в зоне.
+	self.state = state_outside
 	self.warn_shown = false
-	self:switch_state(db.actor)
+	if db.actor then
+		self:switch_state(db.actor)
+	end
 end
 
 function action_deadspori:update(delta)
 	local actor = db.actor
+	if self.object == nil or actor == nil then
+		return
+	end
 
 	if xr_logic.try_switch_to_another_section(self.object, self.st, actor) then
 		return
@@ -98,26 +103,18 @@ function action_deadspori:update(delta)
 end
 
 function action_deadspori:switch_state(actor)
-	local state = self.state
+	local inside = self.object:inside(actor:center())
 
-	if state == state_outside or state == state_nowhere then
-		if self.object:inside(actor:center()) then
-			self:zone_enter()
-			return
-		end
-	end
-
-	if state == state_inside or state == state_nowhere then
-		if not self.object:inside(actor:center()) then
-			self:zone_leave()
-			return
-		end
+	if inside and self.state ~= state_inside then
+		self:zone_enter()
+	elseif not inside and self.state == state_inside then
+		self:zone_leave()
 	end
 end
 
 function action_deadspori:zone_enter()
 	self.state = state_inside
-	self.warn_shown = false -- —брасываем флаг предупреждени€ при входе в зону
+	self.warn_shown = false
 end
 
 function action_deadspori:zone_leave()
@@ -127,6 +124,16 @@ function action_deadspori:zone_leave()
 		self.pp_effector_active = false
 	end
 	self.warn_shown = false
+end
+
+function action_deadspori:deactivate()
+	if self.state == state_inside then
+		self:zone_leave()
+	end
+end
+
+function action_deadspori:net_destroy()
+	self:deactivate()
 end
 
 ---------------------------------------------------------------------------------------------------------------------

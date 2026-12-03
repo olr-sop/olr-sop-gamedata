@@ -8,9 +8,9 @@
 --]]----------------------------------------------------------------------------------------------- 
 
 
-local state_nowhere = 0 -- схема только что включилась
 local state_inside = 1 -- актер внутри
 local state_outside = 2 -- актер снаружи
+
 local bubles_particle = particles_object("anomaly2\\mozg")
 local snd_underwater = xr_sound.get_safe_sound_object([[actor\underwater]])
 local snd_in_water = xr_sound.get_safe_sound_object([[actor\in_water]])
@@ -19,7 +19,17 @@ local time_apdeyta_wat = 0
 local timerupwat = 1000
 local breath = 100
 local hud = get_hud()
-local custom_static = hud:GetCustomStatic("custom_sms_text")
+local water_active = false -- актор уже в какой-то воде (дл€ reset чужой зоны)
+
+
+local function clear_water_state()
+	level.remove_pp_effector(1138)
+	bubles_particle:stop()
+	snd_underwater:stop()
+	breath = 100
+	hud:RemoveCustomStatic("cs_oxigen")
+	get_console():execute("ph_timefactor 1")
+end
 
 
 class "action_water"
@@ -27,46 +37,50 @@ class "action_water"
 function action_water:__init( obj, storage )
 	self.object = obj
 	self.st = storage
+	self.state = state_outside
 end
 
-function action_water:reset_scheme()
-	
-	self.state = state_nowhere -- еще не€сно, в зоне он, или нет
-	
-	self:switch_state(db.actor)
+function action_water:reset_scheme( loading )
+	-- reset/load не должен вызывать zone_leave: актор мог вообще не быть в воде.
+	self.state = state_outside
+	if db.actor == nil then
+		return
+	end
+
+	if self.object:inside(db.actor:center()) then
+		self:switch_state(db.actor, true)
+	elseif not water_active then
+		-- —брос только того, что переживает level change: ph_timefactor.
+		clear_water_state()
+	end
 end
 
 function action_water:update( delta )
 	local actor = db.actor
-	if self.object == nil then
+	if self.object == nil or actor == nil then
 		return
 	end
 	if xr_logic.try_switch_to_another_section( self.object, self.st, actor ) then
 		return
-	end	
-	
+	end
+
 	self:switch_state(actor)
 
 	local underwater = self.object:inside(device().cam_pos)
 
 	if not underwater then
 		snd_underwater:stop()
-		--get_console():execute("ph_timefactor 1")
-		--hud:RemoveCustomStatic("cs_oxigen")
 		level.remove_pp_effector(1138)
-		--bubles_particle:stop()	
 	end
-	
-	if self.state == state_inside then
 
+	if self.state == state_inside then
 		if underwater then
 			bind_stalker.hide_weapon()
 			level.add_pp_effector("camera_postprocess\\underwater.ppe", 1138, true)
 			level.set_pp_effector_factor(1138, breath)
-			--news_manager.send_tip(db.actor, game.translate_string("action_waterupdate_0"), nil, "default", 39000)
 			get_console():execute("ph_timefactor 0.2")
 
-			if has_alife_info("ui_inventory") then 
+			if has_alife_info("ui_inventory") then
 				local inv_window = level.main_input_receiver()
 				if inv_window and inv_window:IsShown() then
 					level.start_stop_menu(inv_window,true)
@@ -75,18 +89,15 @@ function action_water:update( delta )
 
 			local actor_pos = db.actor:position()
 			if time_global() > time_apdeyta_wat then
-
 				time_apdeyta_wat = time_global() + timerupwat
-				--if not bubles_particle:playing() and underwater then 
 				bubles_particle:play_at_pos(vector():set(actor_pos.x, actor_pos.y+0.1, actor_pos.z))
-				--end
 
-				if not snd_underwater:playing() then 
-					snd_underwater:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0)	
+				if not snd_underwater:playing() then
+					snd_underwater:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0)
 				end
 
 				breath = breath - math.random(1,4)
-	
+
 				if breath < 15 then
 					db.actor.health = -0.01
 				end
@@ -95,61 +106,50 @@ function action_water:update( delta )
 					breath = 0
 				end
 
-				if underwater then
-					hud:AddCustomStatic("cs_oxigen", true)
-					hud:GetCustomStatic("cs_oxigen"):wnd():SetTextST(tostring(game.translate_string("st_sr_water_air")..breath.." %"))    
-				else
-					hud:RemoveCustomStatic("cs_oxigen")
-				end
+				hud:AddCustomStatic("cs_oxigen", true)
+				hud:GetCustomStatic("cs_oxigen"):wnd():SetTextST(tostring(game.translate_string("st_sr_water_air")..breath.." %"))
 			end
 		end
-	end	 
-end
-
-
-
-function action_water:switch_state( actor )
-	local state = self.state
-	
-	if state == state_outside or state == state_nowhere then
-		if self.object:inside( actor:center() ) then
-			self:zone_enter()
-			return
-		end
-	end
-	
-	if state == state_inside or state == state_nowhere then
-		if not self.object:inside( actor:center() ) then
-			self:zone_leave()
-			return
-		end
 	end
 end
 
-function action_water:zone_enter()
+function action_water:switch_state( actor, silent )
+	local inside = self.object:inside( actor:center() )
+
+	if inside and self.state ~= state_inside then
+		self:zone_enter(silent)
+	elseif not inside and self.state == state_inside then
+		self:zone_leave(silent)
+	end
+end
+
+function action_water:zone_enter( silent )
 	self.state = state_inside
+	water_active = true
 	bind_stalker.hide_weapon()
-	if device().precache_frame < 1 then
+	if not silent then
 		snd_in_water:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0)
-	end	
-	--news_manager.send_tip(db.actor, game.translate_string("action_waterzone_enter_0"), nil, "default", 39000)
+	end
 end
 
-function action_water:zone_leave()
+function action_water:zone_leave( silent )
 	self.state = state_outside
-        --news_manager.send_tip(db.actor, game.translate_string("action_waterzone_leave_0"), nil, "default", 39000)
-	level.remove_pp_effector(1138)
+	water_active = false
+	clear_water_state()
 	bind_stalker.restore_weapon()
-	--if bubles_particle:playing() then 
-		bubles_particle:stop()
-        --end
-	snd_underwater:stop()
-	breath = 100	
-	hud:RemoveCustomStatic("cs_oxigen")
-	get_console():execute("ph_timefactor 1")
-	if device().precache_frame < 1 then
+	if not silent then
 		snd_from_water:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0)
 	end
+end
+
+function action_water:deactivate()
+	if self.state == state_inside then
+		self:zone_leave(true)
+	end
+end
+
+function action_water:net_destroy()
+	self:deactivate()
 end
 
 
@@ -166,4 +166,4 @@ end
 function set_scheme(npc, ini, scheme, section, gulag_name)
 	local st = xr_logic.assign_storage_and_bind(npc, ini, scheme, section)
 	st.logic = xr_logic.cfg_get_switch_conditions(ini, section, npc)
-end	
+end

@@ -2,7 +2,6 @@
 -- Disable actor's weapon
 ----------------------------------------------------------------------------------------------------
 
-local state_nowhere = 0 -- схема только что включилась
 local state_inside = 1 -- актер внутри
 local state_outside = 2 -- актер снаружи
 
@@ -11,57 +10,46 @@ class "action_no_weapon"
 function action_no_weapon:__init( obj, storage )
 	self.object = obj
 	self.st = storage
+	self.state = state_outside
 end
 
 function action_no_weapon:reset_scheme()
-	--printf("_bp: sr_idle: action_no_weapon:reset_scheme: self.object:name()='%s'", self.object:name())
-	
-	self.state = state_nowhere -- еще неясно, в зоне он, или нет
-	
-	self:switch_state(db.actor)
+	-- reset/load не должен вызывать zone_leave: актор мог вообще не быть в зоне.
+	self.state = state_outside
+	if db.actor then
+		self:switch_state(db.actor)
+	end
 end
 
 function action_no_weapon:update( delta )
-	--printf("_br: sr_idle: action_no_weapon:update()")
-
-	--if not xr_logic.is_active( self.object, self.st ) then
-	--	return
-	--end
-
 	local actor = db.actor
+	if self.object == nil or actor == nil then
+		return
+	end
 
 	if xr_logic.try_switch_to_another_section( self.object, self.st, actor ) then
 		return
-	end	
-	
+	end
+
 	self:switch_state( actor )
 end
 
 function action_no_weapon:switch_state( actor )
-	local state = self.state
-	
-	if state == state_outside or state == state_nowhere then
-		if self.object:inside( actor:center() ) then
-			self:zone_enter()
-			return
-		end
-	end
-	
-	if state == state_inside or state == state_nowhere then
-		if not self.object:inside( actor:center() ) then
-			self:zone_leave()
-			return
-		end
+	local inside = self.object:inside( actor:center() )
+
+	if inside and self.state ~= state_inside then
+		self:zone_enter()
+	elseif not inside and self.state == state_inside then
+		self:zone_leave()
 	end
 end
 
 function action_no_weapon:zone_enter()
 	self.state = state_inside
-	if not has_alife_info("actor_zone_no_weapon") then 
-		db.actor:give_info_portion("actor_zone_no_weapon") 
+	if not has_alife_info("actor_zone_no_weapon") then
+		db.actor:give_info_portion("actor_zone_no_weapon")
 	end
-	--bind_stalker.hide_weapon()
-        
+
 	-- просто убираем оружие при входе в зону \ hi_flyer 21.03.16
 	local active_item = db.actor:active_slot()
 	if active_item ~= nil then
@@ -69,13 +57,21 @@ function action_no_weapon:zone_enter()
 	end
 end
 
-
 function action_no_weapon:zone_leave()
 	self.state = state_outside
-	if has_alife_info("actor_zone_no_weapon") then 
-		db.actor:disable_info_portion("actor_zone_no_weapon") 
+	if has_alife_info("actor_zone_no_weapon") then
+		db.actor:disable_info_portion("actor_zone_no_weapon")
 	end
-	--bind_stalker.restore_weapon()
+end
+
+function action_no_weapon:deactivate()
+	if self.state == state_inside then
+		self:zone_leave()
+	end
+end
+
+function action_no_weapon:net_destroy()
+	self:deactivate()
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -92,4 +88,3 @@ function set_scheme(npc, ini, scheme, section, gulag_name)
 	local st = xr_logic.assign_storage_and_bind(npc, ini, scheme, section)
 	st.logic = xr_logic.cfg_get_switch_conditions(ini, section, npc)
 end
-

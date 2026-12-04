@@ -343,15 +343,15 @@ function parse_creature_packet(ret,stpk,updpk)
   ret.updhealth=updpk:r_float()
   ret.upds32u1=updpk:r_s32()
   ret.updu8u2=updpk:r_u8()
-  ret.updpos={} -- или поставить вектор? ладно потом
+  ret.updpos={}
   ret.updpos.x=updpk:r_float()
   ret.updpos.y=updpk:r_float()
   ret.updpos.z=updpk:r_float()
-  ret.updmodel=updpk:r_float()
   ret.upddir={}
   ret.upddir.x=updpk:r_float()
   ret.upddir.y=updpk:r_float()
   ret.upddir.z=updpk:r_float()
+  ret.upds32u3=updpk:r_s32()
   ret.updteam=updpk:r_u8()
   ret.updsquad=updpk:r_u8()
   ret.updgroup=updpk:r_u8()  
@@ -375,10 +375,10 @@ function fill_creature_packet(ret,stpk,updpk)
   updpk:w_float(ret.updpos.x)
   updpk:w_float(ret.updpos.y)
   updpk:w_float(ret.updpos.z)
-  updpk:w_float(ret.updmodel)
   updpk:w_float(ret.upddir.x)
   updpk:w_float(ret.upddir.y)
   updpk:w_float(ret.upddir.z)
+  updpk:w_s32(ret.upds32u3)
   updpk:w_u8(ret.updteam)
   updpk:w_u8(ret.updsquad)
   updpk:w_u8(ret.updgroup)
@@ -412,7 +412,7 @@ function fill_monster_packet(ret,stpk,updpk)
 end
 
 function parse_trader_packet(ret,stpk,updpk)
-  ret.money=stpk:r_s32()
+  ret.money=stpk:r_u32()
   ret.profile=stpk:r_stringZ()
   ret.infammo=stpk:r_s32()
   ret.class=stpk:r_stringZ()
@@ -420,11 +420,13 @@ function parse_trader_packet(ret,stpk,updpk)
   ret.rank=stpk:r_s32()
   ret.reputation=stpk:r_s32()
   ret.charname=stpk:r_stringZ()  
+  ret.deadbody_can_take=stpk:r_u8()
+  ret.deadbody_closed=stpk:r_u8()
   return ret
 end
 
 function fill_trader_packet(ret,stpk,updpk)
-  stpk:w_s32(ret.money)
+  stpk:w_u32(ret.money)
   stpk:w_stringZ(ret.profile)
   stpk:w_s32(ret.infammo)
   stpk:w_stringZ(ret.class)
@@ -432,6 +434,8 @@ function fill_trader_packet(ret,stpk,updpk)
   stpk:w_s32(ret.rank)
   stpk:w_s32(ret.reputation)
   stpk:w_stringZ(ret.charname)
+  stpk:w_u8(ret.deadbody_can_take)
+  stpk:w_u8(ret.deadbody_closed)
 end
 
 function parse_human_packet(ret,stpk,updpk)
@@ -462,8 +466,6 @@ function fill_skeleton_packet(ret,stpk,updpk)
   stpk:w_stringZ(ret.skeleton)
   stpk:w_u8(ret.skeleton_flags)
   stpk:w_u16(ret.source_id)
-  
---  updpk:w_u8(ret.updsku8u1)
 end
 
 function parse_stalker_packet(ret,stpk,updpk,size)
@@ -546,67 +548,58 @@ end
 function read_stalker_params(sobj)
   local stpk=net_packet()
   local uppk=net_packet()
+  stpk:w_begin(0)
+  stpk:r_seek(2)
+  uppk:w_begin(0)
+  uppk:r_seek(2)
   sobj:STATE_Write(stpk)
   sobj:UPDATE_Write(uppk)
   local size=stpk:w_tell()
   local size1=uppk:w_tell()
-  -- printf("rsp "..size.." "..size1)
-  stpk:r_seek(0)
-  uppk:r_seek(0)
-  local tbl=amk.parse_stalker_packet({},stpk,uppk,size)
-  -- printf("rsp "..size.." "..size1.." "..stpk:r_tell())
+  printf("stk rsp "..size.." "..size1)
+  local tbl=parse_stalker_packet({},stpk,uppk,size)
+  printf("stk rsp "..size.." "..stpk:r_tell())
+  if size~=stpk:r_tell() then printf("warning") end
   return tbl
+end
+
+-- таблица параметров и серверный объект на входе
+function write_stalker_params(tbl,sobj)
+  local stpk=net_packet()
+  local uppk=net_packet()
+  fill_stalker_packet(tbl,stpk,uppk)
+  local size=stpk:w_tell()
+  local size1=uppk:w_tell()
+  sobj:STATE_Read(stpk,stpk:w_tell()-stpk:r_tell())
+  sobj:UPDATE_Read(uppk)
 end
 
 function read_monster_params(sobj)
   local stpk=net_packet()
   local uppk=net_packet()
+  stpk:w_begin(0)
+  stpk:r_seek(2)
+  uppk:w_begin(0)
+  uppk:r_seek(2)
   sobj:STATE_Write(stpk)
   sobj:UPDATE_Write(uppk)
   local size=stpk:w_tell()
   local size1=uppk:w_tell()
-  stpk:r_seek(0)
-  uppk:r_seek(0)
-  local tbl=amk.parse_se_monster_packet({},stpk,uppk,size)
+  printf("mtr rsp "..size.." "..size1)
+  local tbl=parse_se_monster_packet({},stpk,uppk,size)
+  printf("rsp "..size.." "..stpk:r_tell())
+  if size~=stpk:r_tell() then printf("warning") end
   return tbl
-end
-
--- таблица параметров и серверный объект на входе
-function write_stalker_params(tbl,sobj,noconvert)
-  local stpk=net_packet()
-  local uppk=net_packet()
-  amk.fill_stalker_packet(tbl,stpk,uppk)
-  local size=stpk:w_tell()
-  local size1=uppk:w_tell()
-  -- printf("wsp "..size.." "..size1)
-  stpk:r_seek(0)
-  uppk:r_seek(0)
-  sobj:STATE_Read(stpk,size)
-  sobj:UPDATE_Read(uppk)
-  local npc=level.object_by_id(sobj.id)
-  if npc and (not noconvert) then
-    amk.convert_npc[sobj.id]=true
-		npc:stop_talk()
-    switch_offline(npc)
-  end
 end
 
 function write_monster_params(tbl,sobj)
   local stpk=net_packet()
   local uppk=net_packet()
-  amk.fill_se_monster_packet(tbl,stpk,uppk)
+  fill_se_monster_packet(tbl,stpk,uppk)
   local size=stpk:w_tell()
   local size1=uppk:w_tell()
-  -- printf("wsp "..size.." "..size1)
-  stpk:r_seek(0)
-  uppk:r_seek(0)
-  sobj:STATE_Read(stpk,size)
+  sobj:STATE_Read(stpk,stpk:w_tell()-stpk:r_tell())
   sobj:UPDATE_Read(uppk)
-  -- local npc=level.object_by_id(sobj.id)
-  -- if npc then
-    -- amk.convert_npc[sobj.id]=true
-    -- switch_offline(npc)
-  -- end
 end
 
 function get_anomaly_data(sobj)
@@ -715,63 +708,6 @@ function gen_custom_data(tbl)
 	return str
 end 
 
-function get_lc_data(obj)
-	local packet = net_packet()
-	obj:STATE_Write(packet)
-	local t={}
-	t.game_vertex_id = packet:r_u16()
-	t.distance = packet:r_float()
-	t.direct_control = packet:r_s32()
-	t.level_vertex_id = packet:r_s32()
-	t.object_flags = packet:r_s32()
-	t.custom_data = packet:r_stringZ()
-	t.story_id = packet:r_s32()
-	t.spawn_story_id = packet:r_s32()
-	
-	t = amk.parse_shape_packet(t,packet)
-	
-	t.restrictor_type = packet:r_u8()
-	t.dest_game_vertex_id = packet:r_u16()
-	t.dest_level_vertex_id = packet:r_s32()
-	t.dest_position = packet:r_vec3()
-	t.dest_direction = packet:r_vec3()
-	t.dest_level_name = packet:r_stringZ()
-	t.dest_graph_point = packet:r_stringZ()
-	t.silent_mode = packet:r_u8()
-
-	if packet:r_elapsed() ~= 0 then
-		abort("left=%d", packet:r_elapsed())
-	end
-	return t
-end
-
-function set_lc_data(t,obj)
-	local packet = net_packet()
-	obj:STATE_Write(packet)
-	packet:w_begin(t.game_vertex_id)
-	packet:w_float(t.distance)
-	packet:w_s32(t.direct_control)
-	packet:w_s32(t.level_vertex_id)
-	packet:w_s32(t.object_flags)
-	packet:w_stringZ(t.custom_data)
-	packet:w_s32(t.story_id)
-	packet:w_s32(t.spawn_story_id)
-	
-	amk.fill_shape_packet(t,packet)
-
-	packet:w_u8(t.restrictor_type)
-	packet:w_u16(t.dest_game_vertex_id)
-	packet:w_s32(t.dest_level_vertex_id)
-	packet:w_vec3(t.dest_position)
-	packet:w_vec3(t.dest_direction)
-	packet:w_stringZ(t.dest_level_name)
-	packet:w_stringZ(t.dest_graph_point)
-	packet:w_u8(t.silent_mode)
-
-	packet:r_seek(0)
-	obj:STATE_Read(packet, packet:w_tell())
-end
-
 function point_in_poly (pts, x,y)
 	local cnt,k,j
 	local ret = false
@@ -826,44 +762,6 @@ function set_breakable_data(t,sobj)
   amk.fill_object_packet(t,stpk,uppk)
   amk.fill_visual_packet(t,stpk,uppk)
   amk.fill_object_physic_packet(t,stpk,uppk)
-	
-  local size=stpk:w_tell()
-  local size1=uppk:w_tell()
-  -- printf("wsp "..size.." "..size1)
-  stpk:r_seek(0)
-  uppk:r_seek(0)
-  sobj:STATE_Read(stpk,size)
-  sobj:UPDATE_Read(uppk)
-end
-
-function get_spawner_data(sobj)
-  local stpk=net_packet()
-  local uppk=net_packet()
-  sobj:STATE_Write(stpk)
-  sobj:UPDATE_Write(uppk)
-  local size=stpk:w_tell()
-  local size1=uppk:w_tell()
-  -- printf("rsp "..size.." "..size1)
-  stpk:r_seek(0)
-  uppk:r_seek(0)
-  local t={}
-	amk.parse_object_packet(t,stpk,uppk,size)
-  amk.parse_shape_packet(t,stpk,uppk,size)
-	
-	t.restrictor_type = stpk:r_u8()
-	t.spawned_obj_count = stpk:r_u8()
-  -- printf("rsp "..size.." "..size1.." "..stpk:r_tell())
-  return t
-end
-
-function set_spawner_data(t,sobj)
-  local stpk=net_packet()
-  local uppk=net_packet()
-	
-  amk.fill_object_packet(t,stpk,uppk)
-  amk.fill_shape_packet(t,stpk,uppk)
-	stpk:w_u8(t.restrictor_type)
-	stpk:w_u8(t.spawned_obj_count)
 	
   local size=stpk:w_tell()
   local size1=uppk:w_tell()

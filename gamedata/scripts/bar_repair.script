@@ -139,7 +139,7 @@ end
 
 -- Прекондишен проверки на необходимость чинить (Добавлена проверка на запрещенные вещи)
 function trader_repair_precond(trader, actor)
-    local slots = {0, 1, 2, 6}
+    local slots = {1, 2, 3, 7}
     for _, slot_id in ipairs(slots) do
         local item = db.actor:item_in_slot(slot_id)
         -- Если предмет в слоте есть и он поврежден хотя бы на 1%
@@ -151,15 +151,6 @@ function trader_repair_precond(trader, actor)
 end
 
 function trader_check_money_s0(trader, actor)
-    local item = db.actor:item_in_slot(0)
-    if item then
-        local cost = calc_repair_cost(item)
-        return cost > 0 and db.actor:money() >= cost and 1 > item:condition()
-    end
-    return false
-end
-
-function trader_check_money_s1(trader, actor)
     local item = db.actor:item_in_slot(1)
     if item then
         local cost = calc_repair_cost(item)
@@ -168,7 +159,7 @@ function trader_check_money_s1(trader, actor)
     return false
 end
 
-function trader_check_money_s2(trader, actor)
+function trader_check_money_s1(trader, actor)
     local item = db.actor:item_in_slot(2)
     if item then
         local cost = calc_repair_cost(item)
@@ -177,8 +168,17 @@ function trader_check_money_s2(trader, actor)
     return false
 end
 
+function trader_check_money_s2(trader, actor)
+    local item = db.actor:item_in_slot(3)
+    if item then
+        local cost = calc_repair_cost(item)
+        return cost > 0 and db.actor:money() >= cost and 1 > item:condition()
+    end
+    return false
+end
+
 function trader_check_money_s6(trader, actor)
-    local item = db.actor:item_in_slot(6)
+    local item = db.actor:item_in_slot(4)
     if item then
         local cost = calc_repair_cost(item)
         return cost > 0 and db.actor:money() >= cost and 1 > item:condition()
@@ -212,7 +212,7 @@ local function do_repair(slot_id)
     local sect = item:section()
     local time_sec, hours = calc_repair_time(item)
     
-    if slot_id == 1 or slot_id == 2 then
+    if slot_id == 2 or slot_id == 3 then
         item:unload_magazine(true)
         item:detach_addons()
     end
@@ -243,19 +243,19 @@ function item_repair_bar_timer()
 end
 
 function trader_repiar_weapon_s0(trader, actor)
-    do_repair(0)
-end
-
-function trader_repiar_weapon_s1(trader, actor)
     do_repair(1)
 end
 
-function trader_repiar_weapon_s2(trader, actor)
+function trader_repiar_weapon_s1(trader, actor)
     do_repair(2)
 end
 
+function trader_repiar_weapon_s2(trader, actor)
+    do_repair(3)
+end
+
 function trader_repiar_armor_s6(trader, actor)
-    do_repair(6)
+    do_repair(7)
 end
 
 -- Вывод стоимости ремонта (также выводит сообщение, если ремонт невозможен)
@@ -264,10 +264,10 @@ function repair_costs(first_speaker, second_speaker)
     if db.actor == nil then return end
 
     local slot_info = {
-        {slot = 0, list_id = "list_trader_repair_3"},
-        {slot = 1, list_id = "list_trader_repair_0"},
-        {slot = 2, list_id = "list_trader_repair_1"},
-        {slot = 6, list_id = "list_trader_repair_2"},
+        {slot = 1, list_id = "list_trader_repair_3"},
+        {slot = 2, list_id = "list_trader_repair_0"},
+        {slot = 3, list_id = "list_trader_repair_1"},
+        {slot = 7, list_id = "list_trader_repair_2"},
     }
 
     for _, info in ipairs(slot_info) do

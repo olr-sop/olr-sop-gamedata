@@ -983,7 +983,7 @@ function oso_no()
 end
 
 function has_weapon_slot_two()
-	local wpn = db.actor:item_in_slot(2)
+	local wpn = db.actor:item_in_slot(3)
 	if wpn and xvars.goodcondweaps[wpn:name()] == nil then
 		return true
 	else
@@ -995,7 +995,7 @@ function set_vintovka_good_cond()
 	db.actor:give_money(-1000)
 	game_stats.money_quest_update(-1000)
 	news_manager.relocate_money(db.actor, "out", 1000)
-	local wpn = db.actor:item_in_slot(2)
+	local wpn = db.actor:item_in_slot(3)
 	if wpn then
 		xvars.goodcondweaps[wpn:name()] = true
 		--log1("set good weap")
@@ -1453,7 +1453,7 @@ function prec_exo_accum()
 	--		end
 	--	end
 	--end
-	return db.actor:item_in_slot(6) and db.actor:item_in_slot(6):section() == "exo_outfit" and db.actor:item_in_slot(6):has_exo_accum() and db.actor:item_in_slot(6):get_exo_charge() <= 0.5 and db.actor:money() >= 500
+	return db.actor:item_in_slot(7) and db.actor:item_in_slot(7):section() == "exo_outfit" and db.actor:item_in_slot(7):has_exo_accum() and db.actor:item_in_slot(7):get_exo_charge() <= 0.5 and db.actor:money() >= 500
 	--return false
 end
 
@@ -1467,7 +1467,7 @@ function exo_accum_zarad()
 end
 
 function zaradka_battery_exo()
-	local item_in_slot_6 = db.actor:item_in_slot(6)
+	local item_in_slot_6 = db.actor:item_in_slot(7)
 	if item_in_slot_6 ~= nil and item_in_slot_6:section() == "exo_outfit" then
 		if not item_in_slot_6:has_exo_accum() then
 			local m_where = game.translate_string("zaradka_battery_exo_0")
@@ -5521,33 +5521,33 @@ function pr_bar_angr1()
 	news_manager.send_tip(db.actor, game.translate_string("pr_bar_angr1_0"), nil, "barman", 9000, nil, nil, true, "st_barkeep_short")
 
 	local active_item = db.actor:active_item()	-- нож
-	if active_item and db.actor:active_slot()==0 then
-		db.actor:move_to_ruck(active_item)
-	end
-
-	local active_item = db.actor:active_item()	-- пист
 	if active_item and db.actor:active_slot()==1 then
 		db.actor:move_to_ruck(active_item)
 	end
 
-	local active_item = db.actor:active_item()	-- винт
+	local active_item = db.actor:active_item()	-- пист
 	if active_item and db.actor:active_slot()==2 then
 		db.actor:move_to_ruck(active_item)
 	end
 
-	local active_item = db.actor:active_item()	-- 4
-	if active_item and db.actor:active_slot()==4 then
+	local active_item = db.actor:active_item()	-- винт
+	if active_item and db.actor:active_slot()==3 then
+		db.actor:move_to_ruck(active_item)
+	end
+
+	local active_item = db.actor:active_item()	-- 4 (теперь 5 :))
+	if active_item and db.actor:active_slot()==5 then
 		db.actor:move_to_ruck(active_item)
 	end
 
 	local active_item = db.actor:active_item()
-	if active_item and db.actor:active_slot()==5 then	-- болт
+	if active_item and db.actor:active_slot()==6 then	-- болт
 		--log1("fff")
 		get_actor_obj():press_action(29)
 	end
 
 	local active_item = db.actor:active_item()	-- гранаты
-	if active_item and db.actor:active_slot()==11 then
+	if active_item and db.actor:active_slot()==12 then
 		db.actor:move_to_ruck(active_item)
 	end
 end
@@ -5610,7 +5610,7 @@ function kill_krisa_pri()
 end
 
 function trygauss_kill_barmn()
-	local item_in_hands = db.actor:item_in_slot(2)
+	local item_in_hands = db.actor:item_in_slot(3)
 	if item_in_hands ~= nil and item_in_hands:section() ~= "wpn_gauss_m1" then
 		db.actor:move_to_ruck(item_in_hands)
 	end
@@ -5638,7 +5638,7 @@ function trygauss_kill_barmn()
 				return time_global() > wait_time
 			end,
 			function()
-				db.actor:activate_slot(2)
+				db.actor:activate_slot(3)
 			end
 		)
 
@@ -11534,7 +11534,7 @@ end
 
 -- испортился фонарь
 function device_torch_bad()
-	local torch_obj = db.actor:item_in_slot(9)
+	local torch_obj = db.actor:item_in_slot(10)
 	if torch_obj and torch_obj:condition() > 0.16 then
 		torch_obj:set_condition(0.16)
 	end

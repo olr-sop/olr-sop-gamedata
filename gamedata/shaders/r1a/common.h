@@ -278,7 +278,7 @@ float3 	v_sun 		(float3 n)		{	return L_sun_color*max(0,dot(n,-L_sun_dir_w));		}
 float3 	v_sun_wrap	(float3 n, float w)	{	return L_sun_color*(w+(1-w)*dot(n,-L_sun_dir_w));	}
 float3	p_hemi		(float2 tc) 	{
 	float3	t_lmh 	= tex2D		(s_hemi, tc);
-	return  dot	(t_lmh,1.h/3.h);
+	return t_lmh.a;
 }
 
 // -----------------------------------------------------------------------------

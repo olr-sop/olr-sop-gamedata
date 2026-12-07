@@ -92,7 +92,7 @@ float3 calc_model_lq_lighting(float3 norm_w) {
 }
 
 float3 p_hemi(float2 tc) {
-	float3 t_lmh = tex2D(s_hemi, tc);
+	float4 t_lmh = tex2D(s_hemi, tc);
 	return t_lmh.a;
 }
 

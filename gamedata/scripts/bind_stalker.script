@@ -449,14 +449,18 @@ function actor_binder:info_callback(npc, info_id)
 	-- Сюжет
 	level_tasks.proceed(self.object)
 
+	-- Отметки на карте
+	level_tasks.process_info_portion(info_id)
+	
+	if string.find(command_line(), "-designer") then
+		return
+	end		
+	
 	if info_id == "ui_inventory" then
 		olr_ui_inv_acinfo.on_inventory_show()
 	elseif info_id == "ui_inventory_hide" then
 		olr_ui_inv_acinfo.on_inventory_hide()
-	end
-
-	-- Отметки на карте
-	level_tasks.process_info_portion(info_id)
+	end	
 
 	if info_id == "ui_talk_hide" then
 		local new = xvars.quest_new_count or 0

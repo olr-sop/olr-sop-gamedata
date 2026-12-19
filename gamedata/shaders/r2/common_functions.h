@@ -66,6 +66,14 @@ float fog_apply_alpha(float a, float vis) {
 	return a * vis * vis;
 }
 
+// Forward transparency coverage matching combine's scene weight (1 - fog^2).
+// The remaining fog^2 belongs to the sky/background already present on screen,
+// so far surfaces dissolve into the real background instead of tinting it.
+float fog_apply_coverage(float a, float vis) {
+	float fog = 1.0f - vis;
+	return a * (1.0f - fog * fog);
+}
+
 float2 calc_detail(float3 w_pos) {
 	float dtl = distance(w_pos,eye_position)*dt_params.w;
 	dtl = min(dtl*dtl, 1);

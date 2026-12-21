@@ -164,12 +164,12 @@ local function send_tip_core(tip_text, tip_header, sender_icon, sound_name, time
 	end
 	
 	-- Задаём цвета сообщений и заголовка а так-же проверяем на наличие заголовка
-	tip_text = "%c[255,245,240,218]"..game.translate_string(tip_text)
+	tip_text = "%c[255,245,240,218]#"..tip_text.."#"
 	
 	if not tip_header or tip_header == "" then
-		tip_header = "%c[255,160,181,169]"..game.translate_string("st_tip")
+		tip_header = "%c[255,160,181,169]#st_tip#"
 	else
-		tip_header = "%c[255,160,181,169]"..game.translate_string(tip_header)
+		tip_header = "%c[255,160,181,169]#"..tip_header.."#"
 	end
 	
 	-- Отправляем сообщение
@@ -275,9 +275,9 @@ function send_task(actor, type, task, objective)
 	-- Формируем текст для типса
 	local news_text = ""
 	if db.actor:is_talking() then
-		news_text = "%c[255,160,181,169]"..game.translate_string(action_descr_by_type[type]).."\\n".."%c[255,245,240,218]"..game.translate_string(task:get_title())
+		news_text = "%c[255,160,181,169]#"..action_descr_by_type[type].."#\\n".."%c[255,245,240,218]#"..task:get_title().."#"
 	else
-		news_text = game.translate_string(task:get_title())
+		news_text = "#"..task:get_title().."#"
 	end
 	
 	-- Формируем текст для статика
@@ -329,7 +329,7 @@ function send_encyclopedy(type, title)
 		pda_news:play(db.actor, 0, sound_object.s2d)
 		-- Берем координаты из текстуры таска
 		local task_texture, task_rect = get_texture_info("ui_notification_info")
-		local news_text = "%c[255,160,181,169]"..game.translate_string("st_found_another_pda").."\\n".."%c[default]"..game.translate_string(title)
+		local news_text = "%c[255,160,181,169]#st_found_another_pda#\\n".."%c[default]#"..title.."#"
 		if db.actor:is_talking() then	
 			db.actor:give_talk_message(news_text, task_texture, task_rect,"iconed_answer_item")
 		else
@@ -364,8 +364,8 @@ function relocate_item(actor, type, item, amount)
 	if not info then return end
 	
 	local task_texture, task_rect = get_texture_info(info.texture)
-	local news_header = "%c[255,160,181,169]"..game.translate_string(info.header)
-	local inv_name = game.translate_string(get_inv_name(item))
+	local news_header = "%c[255,160,181,169]#"..info.header.."#"
+	local inv_name = "#"..get_inv_name(item).."#"
 	
 	local news_text_wo_header
 	local news_text
@@ -397,11 +397,11 @@ function relocate_money(actor, type, amount)
 	if not info then return end
 	
 	local task_texture, task_rect = get_texture_info(info.texture)
-	local amount_str = game.translate_string(tostr(amount))
+	local amount_str = "#"..tostr(amount).."#"
 	
-	local news_text = "%c[255,160,181,169]"..game.translate_string(info.header).."\\n".."%c[default]"..amount_str
+	local news_text = "%c[255,160,181,169]#"..info.header.."#\\n".."%c[default]"..amount_str
 	local news_text_wo_header = amount_str
-	local news_header = "%c[255,160,181,169]"..game.translate_string(info.header)
+	local news_header = "%c[255,160,181,169]#"..info.header.."#"
 	
 	if db.actor:is_talking() then
 		db.actor:give_talk_message(news_text, task_texture, task_rect, "iconed_answer_item")

@@ -9,6 +9,8 @@ at runtime:
   * _seq and _single share one into_id and must not both exist for a theme
   * prefetch_voice_prefixes diverges from <snd_config> in character XMLs
   * orphaned themed sections are reported as warnings for review
+  * animation sound references (state_mgr_animation_list) point at missing themes
+  * config snd/snd_* fields point at missing themes or ph_snd_themes keys
 
 Run from any directory:
 
@@ -124,6 +126,84 @@ def collect_xml_prefixes() -> set[str]:
     return prefixes
 
 
+def collect_ph_themes(theme_path: Path) -> set[str]:
+    text, _ = read_text(theme_path)
+    result: set[str] = set()
+    for line in text.splitlines():
+        if line.lstrip().startswith("--"):
+            continue
+        for m in re.finditer(r"""ph_snd_themes\[\s*["']([^"']+)["']\s*\]""", line):
+            result.add(m.group(1))
+    return result
+
+
+def check_animation_theme_refs(theme_names: set[str]) -> list[str]:
+    path = SCRIPTS / "state_mgr_animation_list.script"
+    if not path.exists():
+        return []
+    text, _ = read_text(path)
+    errors: list[str] = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        code = line.split("--", 1)[0]
+        for m in re.finditer(r'\{\s*s\s*=\s*"([^"]+)"\s*\}', code):
+            value = m.group(1)
+            if value not in theme_names:
+                errors.append(
+                    f"state_mgr_animation_list.script:{lineno}: sound action references unknown theme {value!r}"
+                )
+        for m in re.finditer(r'\binto_music\s*=\s*"([^"]+)"', code):
+            value = m.group(1)
+            if value not in theme_names:
+                errors.append(
+                    f"state_mgr_animation_list.script:{lineno}: into_music references unknown theme {value!r}"
+                )
+    return errors
+
+
+def check_config_sound_refs(theme_names: set[str], ph_themes: set[str]) -> list[str]:
+    cfg = GAMEDATA / "config"
+    if not cfg.exists():
+        return []
+    errors: list[str] = []
+    door_gate_fields = {"snd_init", "snd_open_start", "snd_close_start", "snd_close_stop"}
+    for path in sorted(cfg.rglob("*.ltx")):
+        text, _ = read_text(path)
+        section: str | None = None
+        for lineno, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            if not stripped or stripped.startswith(";"):
+                continue
+            m = re.match(r"^\[([^\]]+)\]", stripped)
+            if m:
+                section = m.group(1).strip().split(":", 1)[0].strip()
+                continue
+            if section is None or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.split(";", 1)[0].strip()
+            if not value:
+                continue
+            rel = path.relative_to(GAMEDATA)
+            if key == "snd":
+                if section.startswith(("ph_sound", "ph_idle")):
+                    if value not in ph_themes:
+                        errors.append(
+                            f"{rel}:{lineno}: [{section}] snd={value!r} is not in ph_snd_themes"
+                        )
+                elif section.startswith("remark"):
+                    if value not in theme_names:
+                        errors.append(
+                            f"{rel}:{lineno}: [{section}] snd={value!r} is not a registered theme"
+                        )
+            elif section.startswith(("ph_door", "ph_gate")) and key in door_gate_fields:
+                if value not in ph_themes:
+                    errors.append(
+                        f"{rel}:{lineno}: [{section}] {key}={value!r} is not in ph_snd_themes"
+                    )
+    return errors
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--strict", action="store_true", help="treat warnings as errors")
@@ -176,9 +256,14 @@ def main() -> int:
     for p in sorted(prefetch_set - xml_prefixes):
         warnings.append(f"prefetch_voice_prefixes has unused prefix {p!r}")
 
+    theme_names = set(entries) | set(leaf_themes)
+    ph_themes = collect_ph_themes(theme_path)
+    errors.extend(check_animation_theme_refs(theme_names))
+    errors.extend(check_config_sound_refs(theme_names, ph_themes))
+
     print(
         f"sound themes: top-level={len(entries)} leaf={len(leaf_themes)} "
-        f"sections={len(sections)} xml_prefixes={len(xml_prefixes)}"
+        f"sections={len(sections)} ph={len(ph_themes)} xml_prefixes={len(xml_prefixes)}"
     )
     if warnings:
         print(f"WARNINGS: {len(warnings)}")

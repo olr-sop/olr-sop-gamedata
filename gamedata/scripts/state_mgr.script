@@ -233,7 +233,7 @@ function eva_state_mgr_locked:evaluate()
 	--printf("animation locked: %s", utils.to_str(self.st.planner:evaluator(self.st.properties["animation_locked"]):evaluate()))
 
 	--printf("combat[%s] alife[%s]", tostring(self.st.combat), tostring(self.st.alife))
-	if self.st.combat or self.st.alife then 
+	if self.st.combat or self.st.alife or self.st.locked then
 		return true 
 	end
 
@@ -357,6 +357,7 @@ function state_manager:__init(npc)
 	self.current_object = nil
 	self.combat = false
 	self.alife = true
+	self.locked = false
 	self.emerg = {}
 	self.synsound = nil
 	self.yaw_delta = nil
@@ -515,6 +516,19 @@ function get_state(npc)
 	return nil
 end
 
+function lock(npc, enable, reset_animation)
+	local main_st = db.storage[npc:id()]
+	local stmgr = main_st and main_st.state_mgr
+	if stmgr then
+		stmgr:set_state("idle", nil, nil, nil, {animation = true})
+		stmgr.locked = enable and true or false
+		if reset_animation then
+			stmgr.animation:set_state(nil, true)
+			stmgr.animstate.target_state = "stand"
+			stmgr.animstate.current_state = "stand"
+		end
+	end
+end
 function bind_manager(object)
 	local manager = object:motivation_action_manager()
 

@@ -323,7 +323,7 @@ function action_go_position:execute()
 					 level.vertex_position(self.a.pos_vertex):distance_to_sqr(cur_pos) < 8)
 			end
 			if not at_dest then
-				dbg("stall kick [%s]", self.object:name())
+				log1(string.format("xr_kamp: [%s] stall kick", self.object:name()))
 				mgr:reselectNpc(self.object)
 				xr_gulag.resetJob(self.object)
 				self.a.pos_vertex = nil
@@ -984,7 +984,7 @@ function CKampManager:proceedState(npc)
 			elseif now_s - rec.need_sound_begin_t < CAMP_SOUND_WAIT_MS then
 				return
 			else
-				dbg("sound wait timeout for [%s] in [%s] -> continue", npc:name(), tostring(self.kamp_state))
+				log1(string.format("xr_kamp: [%s] sound wait timeout in [%s], continue", npc:name(), tostring(self.kamp_state)))
 				rec.need_sound_begin = false
 				rec.need_sound_begin_t = nil
 			end
@@ -1147,7 +1147,7 @@ end
 function CKampManager:playNpcSound(npc, theme, timeout)
 	local ok = xr_sound.set_sound_play(npc, theme, timeout)
 	if not ok then
-		dbg("sound '%s' failed for [%s]", tostring(theme), npc:name())
+		log1(string.format("xr_kamp: [%s] sound '%s' failed", npc:name(), tostring(theme)))
 		local rec = self.npc[npc:id()]
 		if rec then
 			rec.need_sound_begin = false

@@ -1934,9 +1934,13 @@ function on_news()
 
 	if (gtime - timer_alife_showed > timer_alife_freq) then
 		tracy.ZoneBeginN("news.offline")
-		amk_offline_alife.offline_alife()
+		-- Если оффлайн-пас уже идёт или таблицы ещё пересобираются, offline_alife()
+		-- вернёт false: не сбрасываем timer_alife_showed, чтобы не терять вызов на 10 минут.
+		local started = amk_offline_alife.offline_alife()
 		tracy.ZoneEnd()
-		timer_alife_showed = get_game_minutes()
+		if started ~= false then
+			timer_alife_showed = get_game_minutes()
+		end
 	end
 
 	if (gtime - timer_daytime_showed > timer_daytime_freq) then
@@ -2216,30 +2220,30 @@ function is_trade_news_ignored(section)
 	return false
 end
 
+-- Генерирует торговую новость. Возвращает true, только если новость реально
+-- поставлена в очередь (do_news): вызывающий код не должен помечать предмет
+-- анонсированным при случайном пропуске или фильтре.
 function on_offline_trade(npc, item)
+	if not (npc and item) then return false end
+	if olr_protected.is_no_offline_alife_obj(npc:name()) then return false end
+	if amk_offline_alife.has_been_spawned(npc.id) then return false end
+	if npc.level_name == "l13_pripyat" then return false end
+	if is_trade_news_ignored(get_object_section(item)) then return false end
+	if math.random() >= 0.25 then return false end
 
-	if olr_protected.is_no_offline_alife_obj(npc:name()) then return end
-	if amk_offline_alife.has_been_spawned(npc.id) then return end
-	if npc.level_name == "l13_pripyat" then return end
-	if (is_trade_news_ignored(get_object_section(item))) then return end
-
-	if (npc and item and math.random() < 0.25) then
-		local m_from = get_npc_name(npc)
-		local m_str = tr(news_data.trade_templates[math.random(#(news_data.trade_templates))])
-		local m_level = get_point_description(get_object_levelname(npc), get_object_position(npc))
-		if (m_level == "") then return end		
-		local m_title = get_object_name(item)
-		local t = {["level"] = m_level, ["item"] = m_title}
-		for key0, value in pairs(t) do
-			m_str = string.gsub(m_str, "%$"..key0, value)
-		end
-		if (m_str ~= "") then
-			--log1("Offline: Trade do news "..m_from.." "..m_str) 
-			--show_news(m_str, m_from, math.random(timer_general, timer_general *5), 15, "trade")
-			do_news(m_str, m_from, math.random(timer_general, timer_general * 10), 15, "trade", npc.id, 1)
-			if (_debug == true) then amk.add_spot_on_map(npc.id,"red_location", m_str) end
-		end
+	local m_from = get_npc_name(npc)
+	local m_str = tr(news_data.trade_templates[math.random(#(news_data.trade_templates))])
+	local m_level = get_point_description(get_object_levelname(npc), get_object_position(npc))
+	if (m_level == "") then return false end
+	local m_title = get_object_name(item)
+	local t = {["level"] = m_level, ["item"] = m_title}
+	for key0, value in pairs(t) do
+		m_str = string.gsub(m_str, "%$"..key0, value)
 	end
+	if (m_str == "") then return false end
+	do_news(m_str, m_from, math.random(timer_general, timer_general * 10), 15, "trade", npc.id, 1)
+	if (_debug == true) then amk.add_spot_on_map(npc.id,"red_location", m_str) end
+	return true
 end
 
 function on_find_artefact(npc, item)

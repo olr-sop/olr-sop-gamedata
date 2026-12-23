@@ -4,22 +4,23 @@
 off_npcs = {}
 items = {}
 relation_matrix = {}
-tables_ready = false
 local sell_table = {}
-local item_dependence = {}
 local always_keep_item = {}
 
 local wpn_fp = {}
--- Пора апдейт делать
+-- Пора делать полный перескан мира (ставится таймером или update_npc_tables)
 local bFlag = false
--- Номер последнего отработанного обьекта
+-- Номер последнего обработанного объекта в полном перескане 1..65534
 local iCounter = 0
--- Время последнего глобального апдейта
+-- Игровое время (минуты) последнего завершённого полного перескана
 local iTime = -1
--- Как часто делать апдейты, игровые минуты
+-- Период полного перескана таблиц, игровые минуты (3 игровых часа)
 local iFreq = 60 * 3
+-- Сколько ID объектов обрабатывать за кадр при перескане таблиц
 local SPAWN_SCAN_PER_FRAME = 128
+-- true, когда off_npcs/items полностью собраны и готовы к работе
 local npc_tables_ready = false
+-- Флаг прохода обновления торговли по уже собранным items[]
 local trade_flag = false
 local trade_counter = 0
 local initialized = false
@@ -27,8 +28,36 @@ local initialized = false
 local scan_off_npcs = nil
 local scan_items = nil
 local offline_pass = nil
-local announced_trade = {}
 
+-- id трупов, по которым уже была новость и снят лут (чтобы не повторять их каждый проход)
+local found_corpses = {}
+-- Разрешить списание здоровья оффлайн-раненым в текущем полном скане
+local wound_drain_this_scan = false
+
+-- Возвращает таблицу уже анонсированных торговых предметов из xvars.
+-- Ключ — строка "id:name": так анонс переживает перезагрузку/перекомпиляцию скриптов
+-- и не путается, если движок переиспользует числовой id освобождённого объекта.
+local function get_announced_trade()
+	if not xvars then
+		return {}
+	end
+	if not xvars.offline_trade_announced then
+		xvars.offline_trade_announced = {}
+	end
+	return xvars.offline_trade_announced
+end
+
+local function trade_announce_key(item)
+	return tostring(item.id) .. ":" .. tostring(item:name())
+end
+
+-- Сбрасывает локальные кэши при старте новой игры (вызывается из olr.start_game_vars).
+function reset_state()
+	found_corpses = {}
+end
+
+-- Секции документов, которые оффлайн-НПС могут найти и подобрать.
+-- jornal_5 и jornal_6 в OLR отключены (оставлены закомментированными).
 simulation_document = {
 	["gar_train_doki"] = true,
 	["dolina_prelaba_doki"] = true,
@@ -49,6 +78,8 @@ simulation_document = {
 	["jurn_visual_device"] = true
 }
 
+-- Секции гранат и подствольных гранатомётов: в оффлайн-торговле
+-- учитываются отдельно от обычных стволов.
 local grenades_types = {
 	-- Гранаты
 	["grenade_f1"]							= true,
@@ -60,6 +91,8 @@ local grenades_types = {
 	["wpn_addon_grenade_launcher_aks_old"]	= true
 }
 
+-- Секции ножей: в оффлайн-торговле считаются отдельно,
+-- не как огнестрельное оружие.
 local knife_types = {
 	-- Ножи
 	["wpn_knife"]				= true,
@@ -71,6 +104,10 @@ local knife_types = {
 
 local monster_params = {}
 
+-- Защищённые тайники/ящики, которые оффлайн-НПС не будут обшаривать.
+-- Числа — story_id сюжетных/квестовых контейнеров, строки — имена конкретных объектов.
+-- Список жёстко зашит под карты OLR: при переносе/добавлении сюжетных тайников
+-- его нужно править вручную.
 local protected = {
 	5008,
 	5013,
@@ -109,34 +146,70 @@ local protected = {
 	573
 }
 
+-- Смарт-террейны, жители которых считаются мирными в оффлайне:
+-- такие НПС не собирают врагов и не вступают в оффлайн-бои (см. npc_smart_is_peaceful).
+-- Имена смартов жёстко привязаны к картам OLR.
 local smart_filters = {
 	"lvl5_bar_smart_terrain_0008",
 	"esc_blokpost"
 }
 
+-- ===================== Настройки оффлайн-симуляции =====================
 local rel_enemy, rel_friend
-local look_radius_arts = 50
-local look_radius_anom = 30 --радиус "обзора" аномалий
-local look_radius = 100 --радиус "обзора"
-local search_intensivity = 60 --интенсивность поиска (количество отрабатываемых неписей)
-local max_rounds = 10 -- продолжительность боев
-local health_wound = 0.20 -- При каком уровне здоровья НПС считается раненым
+-- Радиусы "зрения" НПС в оффлайне, метры. Сравниваются с расстояниями между
+-- серверными объектами; для аномалий в collect_info сравнивается квадрат расстояния.
+local look_radius_arts = 50 -- радиус поиска лежащих артефактов
+local look_radius_anom = 30 -- радиус аномалий (метры; реальная проверка идёт через квадрат)
+local look_radius = 100 -- общий радиус обзора: другие НПС, монстры, оружие на земле
+-- Сколько случайных НПС с уровня проверять за один запуск offline_alife
+local search_intensivity = 60
+-- Максимум раундов в оффлайн-бою (НПС против НПС или монстров)
+local max_rounds = 10
+-- Здоровье (0..1), при котором НПС считается раненым в оффлайне
+local health_wound = 0.20
+-- Здоровье, которое выставляется раненому НПС после боя
 local health_wound_set = 0.02
+-- Сколько здоровья снимается оффлайн-раненому за один период (iFreq игровых минут)
 local offline_wound_drain_step = 0.05
 
--- Эталон firepower\distance при distance = 1 который снимет 100% health
+-- Эталон огневой мощи: при distance=1 fp=1400 снимает 100% здоровья
 local base_fp = 1400
--- Коэффициент для расстояния
+-- Коэффициент расстояния: реальный fp = firepower / (distance / dist_coeff)
 local dist_coeff = 8
--- Вещи дешевле продает торговцам
+-- Минимальная стоимость предмета, о котором НПС объявит торговую новость
 local sell_limit = 100
--- Рейтинг за убийство. При убийстве более слабого - 0.5 * rate_kill_base, более сильного - 2 * rate_kill_base
-local rate_kill_base = 100
-local rate_art_found = 100
-local rate_doc_found = 500
+-- Опыт/ранг за действия в оффлайне:
+local rate_kill_base = 100 -- за убийство: 100 * 0.5/1/2 в зависимости от рангов
+local rate_art_found = 100 -- за найденный артефакт/обысканный тайник
+local rate_doc_found = 500 -- за найденный документ
+-- Минимальное расстояние от актора, дальше которого идёт оффлайн-симуляция (метры)
 local to_actor = 150
+-- Радиус поиска ящиков/тайников (метры)
 local look_radius_box = 30
+-- Радиус поиска документов (метры)
 local look_radius_document = 50
+
+-- Решает, положено ли в этом полном скане списывать здоровье оффлайн-раненым.
+-- Момент последнего списания хранится в xvars (переживает загрузку/перекомпиляцию),
+-- поэтому частые save/load и смены уровня не ускоряют смерть раненых.
+local function prepare_table_scan()
+	if not xvars then
+		wound_drain_this_scan = false
+		return
+	end
+	local now = get_game_minutes()
+	local last = xvars.offline_wound_last_drain
+	if last == nil then
+		-- при первом запуске/старой сохранке просто запоминаем время, без списания сразу
+		xvars.offline_wound_last_drain = now
+		wound_drain_this_scan = false
+	elseif now - last >= iFreq then
+		xvars.offline_wound_last_drain = now
+		wound_drain_this_scan = true
+	else
+		wound_drain_this_scan = false
+	end
+end
 
 function init()
 	if (initialized == false) then
@@ -148,17 +221,22 @@ function init()
 end
 
 function update()
+	-- Периодический полный перескан таблиц раз в iFreq игровых минут.
 	-- Не начинать пересборку таблиц, пока их читает активный пасс/торговля.
 	if (bFlag == false and iTime ~= -1 and offline_pass == nil and trade_flag == false) then
 		if (get_game_minutes() - iTime > iFreq) then
+			prepare_table_scan()
 			bFlag = true
 			scan_off_npcs = {}
 			scan_items = {}
 			npc_tables_ready = false
+			trade_flag = false
+			trade_counter = 0
 			iCounter = 1
 		end
 	end
 
+	-- Пересборка off_npcs/items порциями по SPAWN_SCAN_PER_FRAME ID за кадр.
 	if (bFlag == true) then
 		local last = iCounter + SPAWN_SCAN_PER_FRAME - 1
 		if last > 65534 then last = 65534 end
@@ -175,11 +253,14 @@ function update()
 			scan_off_npcs = nil
 			scan_items = nil
 			npc_tables_ready = true
+			wound_drain_this_scan = false
+			-- После любой полной пересборки таблиц (загрузка, смена уровня,
+			-- плановый скан) запускаем обновление торговли по новым items[].
+			this.update_trade()
 		end
 	end
 
-	-- OLR: trade table is a separate pass (AMK 1.4.1 had update_trade),
-	-- and it must not run before add_fresh_meat has filled items[].
+	-- Проход торговли по собранным items[]: тоже порциями по 128 ID за кадр.
 	if (trade_flag == true and npc_tables_ready == true and bFlag == false) then
 		local last = trade_counter + SPAWN_SCAN_PER_FRAME - 1
 		if last > 65534 then last = 65534 end
@@ -201,8 +282,10 @@ function add_fresh_meat(obj)
 	local target_items = scan_items or items
 	local off_npcs = target_off_npcs
 	local items = target_items
-	-- OLR: slow death of offline wounded stalkers (not protected, not online)
-	if obj and IsStalker(obj) and obj.alive and obj:alive() and not obj.online
+	-- Медленная смерть оффлайн-раненых: здоровье списывается только в плановом
+	-- полном скане (раз в iFreq игровых минут), а не при каждом перескане после
+	-- загрузки/смены уровня. Так save/load не ускоряет смерть раненого.
+	if wound_drain_this_scan and obj and IsStalker(obj) and obj.alive and obj:alive() and not obj.online
 	   and obj.health and obj:health() > 0 and obj:health() <= health_wound
 	   and not olr_protected.is_no_offline_alife_obj(obj:name()) then
 		local h = obj:health() - offline_wound_drain_step
@@ -364,9 +447,7 @@ end
 
 --строим таблицу неписей, монстров и оружия
 function build_tables()
-	--local pt = profile_timer()
-	--pt:start()
-
+	-- Таблицы отношений группировок, продаваемых предметов и квестовых исключений.
 	rel_enemy, rel_friend = utils.cfg_get_number(ini_sys, "game_relations", "goodwill_enemy", nil, false, -1000), utils.cfg_get_number(ini_sys, "game_relations", "goodwill_friend", nil, false, 1000)
 	local s_comm_list = utils.cfg_get_string(ini_sys, "game_relations", "communities", nil, false, "", "")
 	local comm_list = {}
@@ -417,18 +498,6 @@ function build_tables()
 	end
 
 	local death_ini = ini_file("misc\\death_generic.ltx")
-	-- Заполняем таблицу зависимостей
-	item_dependence = {}
-	local n = death_ini:line_count("item_dependence")
-	local id, value = "", ""
-	for i = 0, n - 1 do
-		result, id, value = death_ini:r_line("item_dependence", i, "", "")
-		item_dependence[id] = {}
-		local vvv = parse_names(value)
-		for k, v in pairs(vvv) do
-			item_dependence[id][v] = true
-		end
-	end
 	-- Предметы, которые нельзя продавать (квестовые например)
 	always_keep_item = {}
 	local n = death_ini:line_count("keep_items")
@@ -438,28 +507,31 @@ function build_tables()
 			always_keep_item[id] = true
 		end
 	end
-
-	tables_ready = true
-	--pt:stop()
-	--printf("работало (amk_offline_alife build_tables) "..pt:time().." ms")
 end
 
+-- Полная пересборка таблиц по запросу (новая игра, загрузка сейва, смена уровня).
+-- Здоровье офлайн-раненым здесь не списываем: списание идёт только в плановом
+-- скане по таймеру (update), иначе каждое сохранение/загрузка ускоряли бы смерть.
+-- Полная пересборка таблиц по запросу (новая игра, загрузка сейва, смена уровня).
 function update_npc_tables()
 	if not alife() then
 		return
 	end
+	wound_drain_this_scan = false
 	scan_off_npcs = {}
 	scan_items = {}
 	off_npcs = {}
 	items = {}
 	npc_tables_ready = false
+	trade_flag = false
+	trade_counter = 0
 	bFlag = true
 	iCounter = 1
 	iTime = get_game_minutes()
 end
 
--- OLR: separate trade refresh (AMK 1.4.1 update_trade).
--- Starts only after the batched add_fresh_meat pass has filled items[].
+-- Запуск прохода торговли по уже собранным items[].
+-- Обычно вызывается автоматически из update() после завершения полного скана.
 function update_trade()
 	if not alife() then
 		return
@@ -501,26 +573,54 @@ function reset_offline_pass()
 	cancel_offline_batch_timer()
 end
 
+-- Можно ли этому НПС участвовать в оффлайн-боях и умирать в аномалиях.
+-- Экологам на Янтаре, НПС в убежищах и торговым ходокам бои/аномалии запрещены.
+local function is_offline_combat_disabled(victim)
+	if victim:community() == "ecolog" and victim.level_name == "l07_yantar" then
+		return true
+	end
+	if amk_offline_alife.IsInHideout(victim) == true then
+		return true
+	end
+	local trade_yan = xvars and xvars.npc_ofl_trade_yan
+	local trade_bar = xvars and xvars.npc_ofl_trade
+	local vname = victim:name()
+	if (trade_yan and trade_yan[vname] == true) or (trade_bar and trade_bar[vname] == true) then
+		return true
+	end
+	return false
+end
+
+-- Диспетчер одного оффлайн-события. За один проход выполняется только первое
+-- подходящее событие. Приоритет: вещи/документы/ящики, затем бои с монстрами,
+-- артефакты, аномалии, враги, трупы и в конце торговля.
+-- Запрещённые для НПС бои/аномалии и обыск ящиков в машине пропускаются сразу,
+-- чтобы пас не останавливался вхолостую (раньше обработчик выходил, а событие считалось обработанным).
 local function dispatch_offline_event(victim, vdata)
+	local skip_fight = is_offline_combat_disabled(victim)
+	local skip_boxes = false
+	if bind_car and bind_car.act_in_car_now and bind_car.act_in_car_now() == true then
+		skip_boxes = true
+	end
 	if #(vdata.weapons.seen) > 0 then
 		this.on_weapons_found(victim, vdata)
 		return true
 	elseif #(vdata.documents) > 0 then
 		this.on_document_found(victim, vdata)
 		return true
-	elseif #(vdata.inv_boxes) > 0 then
+	elseif not skip_boxes and #(vdata.inv_boxes) > 0 then
 		this.on_inv_boxes_found(victim, vdata)
 		return true
-	elseif #(vdata.monsters) > 0 then
+	elseif not skip_fight and #(vdata.monsters) > 0 then
 		this.on_monsters_found(victim, vdata)
 		return true
 	elseif #(vdata.artefacts) > 0 then
 		this.on_artifacts_found(victim, vdata)
 		return true
-	elseif #(vdata.anoms) > 0 then
+	elseif not skip_fight and #(vdata.anoms) > 0 then
 		this.on_anoms_found(victim, vdata)
 		return true
-	elseif #(vdata.enemies) > 0 then
+	elseif not skip_fight and #(vdata.enemies) > 0 then
 		this.on_enemies_found(victim, vdata)
 		return true
 	elseif #(vdata.corpses.stalkers) > 0 then
@@ -587,9 +687,16 @@ function continue_offline()
 	run_offline_batch()
 end
 
+-- Возвращает true, если попытка оффлайн-симуляции выполнена (пас запущен либо
+-- на выбранном уровне некого обрабатывать), и false, если вызов пропущен
+-- (пас уже идёт или таблицы ещё пересобираются).
 function offline_alife(lvl)
-	if offline_pass then return end
-	if not npc_tables_ready then return end
+	if offline_pass then
+		return false
+	end
+	if not npc_tables_ready then
+		return false
+	end
 
 	local oflmaps
 	if not has_alife_info("bun_antenna_off") then
@@ -636,7 +743,9 @@ function offline_alife(lvl)
 	if off_npcs[lname] then
 		st = #(off_npcs[lname].stalkers)
 	end
-	if st <= 0 or not db.actor then return end
+	if st <= 0 or not db.actor then
+		return true
+	end
 
 	local stl = off_npcs[lname].stalkers
 	local take = search_intensivity
@@ -653,12 +762,11 @@ function offline_alife(lvl)
 	cancel_offline_batch_timer()
 	offline_pass = {level = lname, stl = stl, pool = pool, take = take, index = 1}
 	run_offline_batch()
+	return true
 end
 
 function collect_info(victim, map)
 	local sim = alife()
-	--local pt = profile_timer()
-	--pt:start()
 
 	local vdata = {}
 	vdata.rank = victim:rank() --ранг
@@ -705,8 +813,8 @@ function collect_info(victim, map)
 		for a = 1, #(off_npcs[map].stalkers) do
 			if off_npcs[map].stalkers[a] then
 				local opponent = pass_obj(off_npcs[map].stalkers[a].id)
-				if opponent and opponent.id ~= victim.id and opponent.health and opponent.can_switch_online and opponent:can_switch_online() and opponent:name() == off_npcs[map].stalkers[a].name then
-					if victim.position:distance_to(opponent.position) < look_radius then
+				if opponent and opponent.id ~= victim.id and not opponent.online and opponent.health and opponent.can_switch_online and opponent:can_switch_online() and opponent:name() == off_npcs[map].stalkers[a].name then
+					if victim.position:distance_to(opponent.position) < look_radius and sobj_is_far(opponent, to_actor) then
 						if opponent:health() > 0 then
 							local rel = relation_check(victim, opponent)
 							if rel >= rel_friend then
@@ -717,11 +825,8 @@ function collect_info(victim, map)
 								--log1("составляем списки друзей и врагов в зоне видимости "..opponent:name().." ")
 								end
 							end
-						else
-							if (sobj_is_far(opponent, to_actor)) then
-								table.insert(vdata.corpses.stalkers, {id = opponent.id, name = opponent:name()})
-							--log1("составляем списки друзей и врагов в зоне видимости "..opponent:name().." ")
-							end
+						elseif not found_corpses[opponent.id] then
+							table.insert(vdata.corpses.stalkers, {id = opponent.id, name = opponent:name()})
 						end
 					end
 				end
@@ -736,14 +841,11 @@ function collect_info(victim, map)
 			for a = 1, #(off_npcs[map].monsters) do
 				if off_npcs[map].monsters[a] then
 					local monster = pass_obj(off_npcs[map].monsters[a].id)
-					if monster and monster.health and monster.can_switch_online and monster:can_switch_online() and monster:name() == off_npcs[map].monsters[a].name and victim.position:distance_to(monster.position) < look_radius then
+					if monster and not monster.online and monster.health and monster.can_switch_online and monster:can_switch_online() and monster:name() == off_npcs[map].monsters[a].name and victim.position:distance_to(monster.position) < look_radius and sobj_is_far(monster, to_actor) then
 						if monster:health() > 0 then
 							table.insert(vdata.monsters, {id = monster.id, name = monster:name()})
-						else
-							if (sobj_is_far(monster, to_actor)) then
-								table.insert(vdata.corpses.monsters, {id = monster.id, name = monster:name()})
-							--log1("составляем список монстряков в зоне	 видимости "..monster:name().." ")
-							end
+						elseif not found_corpses[monster.id] then
+							table.insert(vdata.corpses.monsters, {id = monster.id, name = monster:name()})
 						end
 					end
 				end
@@ -828,8 +930,6 @@ function collect_info(victim, map)
 		end
 	end
 
-	--pt:stop()
-	--printf("работало (amk_offline_alife collect_info) "..pt:time().." ms")
 
 	return vdata
 end
@@ -843,6 +943,9 @@ function relation_check(victim, opponent)
 	end
 end
 
+-- Убежища, в которых оффлайн-НПС не участвуют в боях и не умирают в аномалиях.
+-- Формат записи: {x, y, z, radius}. Координаты и радиусы жёстко зашиты под карты OLR;
+-- при изменении геометрии уровней/точек спавна убежища нужно перепроверять вручную.
 local tHideout = {
 	["l01_escape"] = {
 		-- переход на свалку
@@ -1652,30 +1755,33 @@ function on_npc_corpses_found(victim, vdata)
 		local s = "found stalker's corpse (" ..#vdata.corpses.stalkers ..") for " .. victim.id .. " [" .. victim:community() .. "] on map " .. lname
 		--log1(s)
 	end
-	local obj, v_obj
-	local id
-	local v_id = victim.id
+	local handled = false
 	for i = 1, #(vdata.corpses.stalkers) do
-		v_obj = vdata.corpses.stalkers[i]
+		local v_obj = vdata.corpses.stalkers[i]
 		local corpse = alife():object(v_obj.id)
-		if (corpse and corpse:name() == v_obj.name) then
+		-- Труп обрабатываем один раз: иначе новость и лут повторялись бы,
+		-- пока труп не уйдёт из off_npcs при следующем полном перескане.
+		if (corpse and corpse:name() == v_obj.name and not found_corpses[corpse.id]) then
+			found_corpses[corpse.id] = true
+			handled = true
 			news_main.on_offline_corpse_found(victim, corpse)
-			id = corpse.id
+			local id = corpse.id
 			if (id and items[id]) then
 				for a = 1, #(items[id]) do
 					local v_itA = items[id][a]
 					if (v_itA) then
 						local itA = alife():object(v_itA.id)
 						if (itA and itA:name() == v_itA.name and itA.parent_id == id) then
-							local l_objA = pick_item(victim, itA)
-							--log1("О, трупик. Щас шмонать будем. "..corpse:name().." и берем с него "..l_objA:name().."")
+							pick_item(victim, itA)
 						end
 					end
 				end
 			end
 		end
 	end
-	this.process_trade(victim)
+	if handled then
+		this.process_trade(victim)
+	end
 end
 
 -- О, трупик монстра. Будем шмонать?
@@ -1694,31 +1800,32 @@ function on_monster_corpses_found(victim, vdata)
 		local s ="found monster's corpse (" ..#vdata.corpses.monsters ..") for " .. victim.id .. " [" .. victim:community() .. "] on map " .. lname
 		--log1(s)
 	end
-	local obj, v_obj
-	local object
-	local id
-	local v_id = victim.id
+	local handled = false
 	for i = 1, #(vdata.corpses.monsters) do
-		v_obj = vdata.corpses.monsters[i]
+		local v_obj = vdata.corpses.monsters[i]
 		local corpse = alife():object(v_obj.id)
-		if (corpse and corpse:name() == v_obj.name) then
+		-- Труп монстра обрабатываем один раз (см. on_npc_corpses_found).
+		if (corpse and corpse:name() == v_obj.name and not found_corpses[corpse.id]) then
+			found_corpses[corpse.id] = true
+			handled = true
 			news_main.on_offline_corpse_found(victim, corpse)
-			id = corpse.id
+			local id = corpse.id
 			if (id and items[id]) then
 				for a = 1, #(items[id]) do
 					local v_itA = items[id][a]
 					if (v_itA) then
 						local itA = alife():object(v_itA.id)
 						if (itA and itA:name() == v_itA.name and itA.parent_id == id) then
-							local l_objA = pick_item(victim, itA)
-							--log1("О, трупик мутанта. Щас шмонать будем. "..corpse:name().." и берем с него "..l_objA:name().." ")
+							pick_item(victim, itA)
 						end
 					end
 				end
 			end
 		end
 	end
-	this.process_trade(victim)
+	if handled then
+		this.process_trade(victim)
+	end
 end
 
 local no_expl_anoms = {
@@ -1850,9 +1957,6 @@ function on_document_found(victim, vdata)
 	if (victim == nil or vdata == nil) then
 		return
 	end
-	local obj, v_obj
-	local object
-	local v_id = victim.id
 	local b_stalker = false
 	-- Если сталкер - дадим опыт.
 	if (IsStalker(victim) and victim.community) then
@@ -1862,55 +1966,17 @@ function on_document_found(victim, vdata)
 		end
 	end
 	for i = 1, #(vdata.documents) do
-		v_obj = vdata.documents[i]
+		local v_obj = vdata.documents[i]
 		if (v_obj) then
-			object = alife():object(v_obj.id)
+			local object = alife():object(v_obj.id)
 			if (object and object:name() == v_obj.name) then
-				obj = pick_item(victim, object)
-				if (obj) then
-					if (b_stalker == true) then
-						--victim.take_doc = 1
-						xvars.sim_deaths[victim:name()] = 1
-
-						victim:set_rank(victim:rank() + rate_doc_found)
-
-						--olr.add_spot_on_map( victim.id,"green_location",victim:name() )
-						--log1("cталкер "..victim:name().." нашёл documents "..obj:name().." - его ранк теперь "..victim:rank().."")
-						--news_manager.send_tip(db.actor, "cталкер "..victim:name().." нашёл documents "..obj:name().." - его ранк теперь "..victim:rank().."", nil, "default", 59000)
-
-						if obj:section_name() == "jornal_1" then
-							--news_manager.send_tip(db.actor, "cталкер "..victim:name().." нашёл инфу на Агропроме 1", nil, "default", 59000)
-							log1("~~~ find dok on medpribor 1")
-							news_main.on_document_find(victim, obj)
-							xvars.npcs_who_find_docs_id[victim:name()] = victim.id
-						elseif obj:section_name() == "jornal_3" then
-							--news_manager.send_tip(db.actor, "cталкер "..victim:name().." нашёл инфу на Агропроме 3", nil, "default", 59000)
-							log1("~~~ find dok on medpribor 3")
-							news_main.on_document_find(victim, obj)
-							xvars.npcs_who_find_docs_id[victim:name()] = victim.id
-						elseif obj:section_name() == "jornal_2" then
-							--news_manager.send_tip(db.actor, "cталкер "..victim:name().." нашёл инфу на свалке", nil, "default", 59000)
-							log1("~~~ find dok on svalka")
-							news_main.on_document_find(victim, obj)
-							xvars.npcs_who_find_docs_id[victim:name()] = victim.id
-						elseif obj:section_name() == "jornal_4" then
-							--news_manager.send_tip(db.actor, "cталкер "..victim:name().." нашёл инфу на тихих холмах", nil, "default", 59000)
-							log1("~~~ find dok on holmy")
-							news_main.on_document_find(victim, obj)
-							xvars.npcs_who_find_docs_id[victim:name()] = victim.id
-						elseif obj:section_name() == "jornal_5" then
-							--news_manager.send_tip(db.actor, "cталкер "..victim:name().." нашёл инфу на тихих янтаре", nil, "default", 59000)
-							log1("~~~ find dok on yantar")
-							news_main.on_document_find(victim, obj)
-							xvars.npcs_who_find_docs_id[victim:name()] = victim.id
-						elseif obj:section_name() == "jornal_6" then
-							--news_manager.send_tip(db.actor, "cталкер "..victim:name().." нашёл инфу на радаре", nil, "default", 59000)
-							log1("~~~ find dok on radar")
-							if has_alife_info("bun_antenna_off") then
-								news_main.on_document_find(victim, obj)
-							end
-							xvars.npcs_who_find_docs_id[victim:name()] = victim.id
-						end
+				local obj = pick_item(victim, object)
+				if (obj and b_stalker == true) then
+					victim:set_rank(victim:rank() + rate_doc_found)
+					local sect = obj:section_name()
+					-- jornal_5/jornal_6 в OLR не входят в simulation_document и сюда не попадают.
+					if sect == "jornal_1" or sect == "jornal_2" or sect == "jornal_3" or sect == "jornal_4" then
+						news_main.on_document_find(victim, obj)
 					end
 				end
 			end
@@ -2189,6 +2255,7 @@ function set_npc_health(obj, health)
 end
 
 function process_trade(npc)
+	local announced_trade = get_announced_trade()
 	local pairs_ = pairs
 	local item_list = {}
 	local sell_list = {}
@@ -2256,6 +2323,14 @@ function process_trade(npc)
 				--printf("Process_trade: first pass - "..npc:name().." ["..m_comm.."] have "..sect.." ["..v:name().."]")
 				--log1("Process_trade: first pass - "..npc:name().." ["..m_comm.."] have "..sect.." ["..v:name().."]")
 				if isWeapon(v) and not grenades_types[sect] and not knife_types[sect] then
+					-- Обычное огнестрельное оружие: считаем его для порога похода в бар
+					-- и отдельно решаем, оставить ли ствол НПС или продать.
+					cnt_wpn = cnt_wpn + 1
+					if cnt_wpn >= 5 and b_stalker == true then
+						if xvars and xvars.npc_ofl_trade and xvars.npc_ofl_trade[npc:name()] == nil then
+							xvars.npc_ofl_trade[npc:name()] = true
+						end
+					end
 					local bOk = false
 					if m_comm == "military" then
 						if sect == "wpn_akms" or sect == "wpn_pm" or sect == "wpn_usp" or sect == "wpn_val" or sect == "wpn_walther" or sect == "wpn_svu" or sect == "wpn_fn2000" or sect == "wpn_vintorez" or sect == "wpn_groza" then
@@ -2278,16 +2353,17 @@ function process_trade(npc)
 						end
 					end
 				elseif isWeapon(v) then
-					--log1(" cnt_wpn  -- "..cnt_wpn.."")
-					cnt_wpn = cnt_wpn + 1
-					if cnt_wpn >= 5 then
-						if b_stalker == true then
-							if xvars and xvars.npc_ofl_trade and xvars.npc_ofl_trade[npc:name()] == nil then
-								xvars.npc_ofl_trade[npc:name()] = true
-								--news_manager.send_tip(db.actor, "готовим на продажу офл: "..npc:name().." -- "..npc.level_name.." собирается продать оружия в бар "..cnt_wpn.."", nil, "freedom", 19000)
-								--log1(" GO BARR cnt_wpn  -- "..cnt_wpn.."")
-								--olr.add_spot_on_map( npc.id,"green_location",npc:name() )
-							end
+					-- Сюда попадают только классы оружия, исключённые выше: ножи и гранаты/
+					-- подствольники. В обычные стволы (cnt_wpn) они не идут.
+					if knife_types[sect] or sect == "wpn_knife" then
+						cnt_knife = cnt_knife + 1
+						if cnt_knife > 2 then
+							table.insert(sell_list, v)
+						end
+					else
+						cnt_grenade = cnt_grenade + 1
+						if cnt_grenade > 5 then
+							table.insert(sell_list, v)
 						end
 					end
 				elseif string.find(sect, "^ammo_") then
@@ -2407,8 +2483,6 @@ function process_trade(npc)
 					if cnt_mparts > 5 then
 						table.insert(sell_list, v)
 					end
-				else
-					printf("Process trade - unknown - " .. sect .. " " .. v:name())
 				end
 			end
 			table.sort(weapons,
@@ -2467,11 +2541,20 @@ function process_trade(npc)
 					end
 				)
 				if b_stalker == true then
+					-- Ищем самый дорогой ещё не анонсированный предмет, который вообще может
+					-- попасть в торговые новости (ammo_* отфильтровываются в news_main).
+					-- Предмет помечаем анонсированным только если новость реально
+					-- поставлена в очередь: при случайном пропуске он не "сгорает".
+					-- Сам предмет остаётся у НПС: новость — это объявление "продам",
+					-- а реальное изъятие происходит при продаже в баре/Янтаре.
 					for i = 1, #(sell_list) do
 						local zz = sell_list[i]
-						if zz and get_item_cost(zz) >= sell_limit and not announced_trade[zz.id] then
-							announced_trade[zz.id] = true
-							news_main.on_offline_trade(npc, zz)
+						if zz and get_item_cost(zz) >= sell_limit
+						   and not announced_trade[trade_announce_key(zz)]
+						   and not news_main.is_trade_news_ignored(news_main.get_object_section(zz)) then
+							if news_main.on_offline_trade(npc, zz) == true then
+								announced_trade[trade_announce_key(zz)] = true
+							end
 							break
 						end
 					end
@@ -2492,6 +2575,8 @@ function process_trade(npc)
 	end
 end
 
+-- Одноразовые флаги на игровую сессию: новость о продаже дорогого оружия/патронов
+-- в баре показывается один раз за запуск игры (сбрасываются при перезапуске/перекомпиляции).
 local flgwpn = false
 local flgwpna = false
 
@@ -2504,7 +2589,6 @@ function now_trade_ofl_bar(obj)
 	local new_mon = 0
 	local art_cnt = 0
 	local curmoney = 0
-	local ttlcost = 0
 
 	local sim = alife()
 	local jan_profesor = sim:object("lvl5_bar_box_barmena") -- ящик бармена
@@ -2581,6 +2665,9 @@ function now_trade_ofl_bar(obj)
 			local data = pk:get()
 			old_m = data.money or 0
 			npcname = data.character_name or ""
+			-- Пока фиксированная плата за каждый проданный предмет. Стоимость оффлайн-
+			-- предмета при этом доступна через get_item_cost(itm): она читается из ini_sys
+			-- по section_name, без обращения к онлайн-объекту.
 			new_mon = 100 * art_cnt
 			curmoney = old_m + new_mon
 			data.money = curmoney
@@ -2694,10 +2781,6 @@ function npc_smart_is_peaceful(sobj)
 	return result
 end
 
-function on_death(npc_id)
-	smart_terrain.on_death(npc_id)
-end
-
 function get_flags(npc_id)
 	local flags = 0
 	local obj = alife():object(npc_id)
@@ -2705,8 +2788,6 @@ function get_flags(npc_id)
 		if IsMonster(obj) or IsStalker(obj) then
 			local char_ini = xr_logic.get_customdata_or_ini_file(obj, "<customdata>")
 			if char_ini:section_exist("logic") then
-				local from = ""
-				local items = ""
 				if char_ini:line_exist("logic", "on_hit") then
 					flags = 1
 				end

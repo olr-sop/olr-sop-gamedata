@@ -53,11 +53,6 @@ table_spawned = {}
 table_killed_by_actor = {}
 spammers = {}
 
-local death_queue = {}
-local death_queue_max = 256
-local death_queue_frames = 3
-local death_queue_tick = 0
-
 local fnames={
 "st_news_manager_main_fnames_1",
 "st_news_manager_main_fnames_2",
@@ -234,9 +229,9 @@ function on_spawn_group(community, level, position, count, o_type)
 		local mon = community
 		if mon == "" then return end
 		if mon == "karlik" or mon == "flesh" or mon == "dog" or mon == "pseudodog" or mon == "rat" or mon == "boar" or mon == "zombie" then
-			coeff = 0.15
+			coeff = -0.65
 		elseif mon == "bloodsucker" or mon == "controller" or mon == "burer" or mon == "giant" or mon == "fracture" or mon == "chimera" then
-			coeff = 0.45
+			coeff = 0.15
 		end
 		if math.random() < (prob + coeff) then
 			local author = get_nearest_stalker(level, position, dist_seen, 0)
@@ -313,52 +308,6 @@ end
 -- Собираем инфу о погибшем
 -- Собираем инфу о виновнике смерти
 -- Готовим сообщение
-
-function queue_death(victim, killer)
-	if not victim then return end
-	if not IsStalker(victim) then return end
-	local vid = victim.id
-	if type(vid) == "function" then vid = victim:id() end
-	if not vid then return end
-	local kid = nil
-	if killer then
-		kid = killer.id
-		if type(kid) == "function" then kid = killer:id() end
-	end
-	if #death_queue >= death_queue_max then
-		process_death_queue(1)
-	end
-	death_queue[#death_queue + 1] = {victim = vid, killer = kid}
-end
-
-function process_death_queue(limit)
-	limit = limit or 1
-	for i = 1, limit do
-		local item = table.remove(death_queue, 1)
-		if not item then break end
-		local victim = level.object_by_id(item.victim)
-		if victim then
-			local killer = item.killer and level.object_by_id(item.killer) or nil
-			on_death(victim, killer)
-		end
-	end
-end
-
-function reset_death_queue()
-	death_queue = {}
-	death_queue_tick = 0
-end
-
-function update_death_queue()
-	if #death_queue == 0 then
-		death_queue_tick = 0
-		return
-	end
-	death_queue_tick = death_queue_tick + 1
-	if death_queue_tick < death_queue_frames then return end
-	death_queue_tick = 0
-	process_death_queue(1)
-end
 
 function on_stalker_death(victim_, killer_)
 	if (victim_ == nil) then
@@ -956,9 +905,9 @@ function format_death_by_monster(obj)
 	if (obj) then
 		m_prefix = tr(news_data.monster_prefix[math.random(#(news_data.monster_prefix))])
 		local m_suffid = math.random(#(news_data.monster_suffix))
-		local m_suff = tr(news_data.monster_suffix[m_suffid])
+		local m_suff = news_data.monster_suffix[m_suffid]
 		if (m_suff) then
-			m_suffix = m_suff
+			m_suffix = tr(m_suff[math.random(#(m_suff))])
 			m_class = get_monster_name(obj, m_suffid+1)
 			m_postfix = tr(news_data.rate_postfix[math.random(#(news_data.rate_postfix))])
 		end
@@ -1802,9 +1751,9 @@ function on_hero_seen(community, level, position, count, o_type)
 		local mon = community
 		if mon == "" then return end
 		if mon == "karlik" or mon == "flesh" or mon == "dog" or mon == "pseudodog" or mon == "rat" or mon == "boar" or mon == "zombie" then
-			coeff = 0.15
+			coeff = -0.65
 		elseif mon == "bloodsucker" or mon == "controller" or mon == "burer" or mon == "giant" or mon == "fracture" or mon == "chimera" then
-			coeff = 0.45
+			coeff = 0.15
 		end
 		if math.random() < (prob + coeff) then
 			local author = get_nearest_stalker(level, position, dist_seen, 0)

@@ -180,6 +180,7 @@ local function drop_slot(kind, id)
 end
 
 function execute_game_timer_action(idx, name, action)
+	local executed_slot = state.gt.slots[idx]
 	if debug_msg then
 		log1("# Executing game timer [" .. tostring(name) .. "], idx=" .. idx)
 	end
@@ -197,13 +198,18 @@ function execute_game_timer_action(idx, name, action)
 			end
 		end
 	end
-	drop_slot("gt", idx)
+	-- Drop only the slot that actually ran: a callback may delete and replace
+	-- the same timer name, reusing idx for a new slot (e.g. news_check).
+	if executed_slot and state.gt.slots[idx] == executed_slot then
+		drop_slot("gt", idx)
+	end
 	if debug_msg then
 		log1("# Game Timer [" .. tostring(name) .. "] executed, done: " .. tostring(xvars.game_timers_done) .. "/" .. tostring(xvars.game_timers_count))
 	end
 end
 
 function execute_real_timer_action(idx, name, action)
+	local executed_slot = state.rt.slots[idx]
 	if debug_msg then
 		log1("# Executing real timer [" .. tostring(name) .. "], idx=" .. idx)
 	end
@@ -221,7 +227,9 @@ function execute_real_timer_action(idx, name, action)
 			end
 		end
 	end
-	drop_slot("rt", idx)
+	if executed_slot and state.rt.slots[idx] == executed_slot then
+		drop_slot("rt", idx)
+	end
 	if debug_msg then
 		log1("# Real Timer [" .. tostring(name) .. "] executed, done: " .. tostring(xvars.real_timers_done) .. "/" .. tostring(xvars.real_timers_count))
 	end

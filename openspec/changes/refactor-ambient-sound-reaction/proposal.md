@@ -8,8 +8,8 @@ walking keeps turning/wrenching the head and upper body toward every filtered so
 especially sounds behind it, because the script attempts a sight target that the normal
 `state_mgr`/movement layer never intended for arbitrary rear sounds. The engine already
 has native NPC sound/danger reactions, so the script no longer needs to simulate hearing
-with sight. Only two atmospheric voice lines are wanted: `hear_something` (suspected
-hostile presence) and `nothing_there` (ambient sound, no immediate danger).
+with sight. Only two atmospheric voice themes are wanted: `reac_hear` (suspected
+hostile presence) and `reac_nothing` (ambient sound, no immediate danger).
 
 ## What Changes
 
@@ -18,12 +18,14 @@ hostile presence) and `nothing_there` (ambient sound, no immediate danger).
   `state_mgr.script` and `state_mgr_direction.script` to the repository baseline.
 - Replace the old timer/`pcall` blocker in `xr_motivator.script` with intake-only
   `hear_callback` plus update-time voice selection:
-  - `hear_something` for suspected hostile presence: unseen enemy quiet handling
+  - `reac_hear` for suspected hostile presence: unseen enemy quiet handling
     (`WPN_empty`/`WPN_reload`/`ITM_drop`/`ITM_use`) within the existing scaled near/far
     ranges, and unseen bullet impacts (`BULLET`) from a non-enemy stalker/actor within
     40 m;
-  - `nothing_there` for ambient sound without current danger: unseen non-step monster
+  - `reac_nothing` for ambient sound without current danger: unseen non-step monster
     sounds beyond the attack range up to 60 m;
+  - voice themes resolve through `sound_theme`/`script_sound.ltx` with the NPC's own
+    voice prefix instead of hardcoded sound paths;
   - per-event attention chance based on distance/power and standing/moving state,
     per-NPC voice cooldown, `silent_level()` suppression, and the existing filters for
     forbidden schemes, combat/enemy/wounded/protected/scripted states.
@@ -39,7 +41,7 @@ hostile presence) and `nothing_there` (ambient sound, no immediate danger).
 ### New Capabilities
 
 - `ambient-sound-reaction`: voice-only atmospheric NPC reactions to selected sounds
-  (`hear_something` suspicion, `nothing_there` ambient), without scripted head/torso
+  (`reac_hear` suspicion, `reac_nothing` ambient), without scripted head/torso
   turning.
 
 ### Modified Capabilities
@@ -49,8 +51,10 @@ None. No existing capability requirements are changed.
 ## Impact
 
 - Areas: **scripts** only. No config, shaders, spawn or asset changes.
-- Files: `gamedata/scripts/xr_motivator.script`; `state_mgr.script` and
-  `state_mgr_direction.script` are restored to the baseline (no effective diff).
+- Files: `gamedata/scripts/xr_motivator.script`, `gamedata/scripts/sound_theme.script`
+  (`reac_hear` theme enabled); `state_mgr.script` and `state_mgr_direction.script` are
+  restored to the baseline (no effective diff); `script_sound.ltx` already contains the
+  `reac_hear_rnd`/`reac_nothing_rnd` sections and is unchanged.
 - Encoding: touched `.script` is Windows-1251; edits go through
   `tools/encoding/enc.ps1` (`read` -> UTF-8 working copy -> `write -FromPath` ->
   `detect`). Existing Cyrillic text is preserved; no reference restore is needed.

@@ -8,8 +8,8 @@
   target fights `state_mgr`/movement and, for sounds behind a walking NPC, visibly
   wrenches the head/upper body. The engine already provides native NPC sound/danger
   reactions, so the script only needs ambient voice flavor.
-- `hear_something` means the NPC suspects a hostile presence ("What was that?").
-  `nothing_there` means a sound happened but there is no immediate danger (e.g.
+- `reac_hear` means the NPC suspects a hostile presence ("What was that?").
+  `reac_nothing` means a sound happened but there is no immediate danger (e.g.
   "Mutants are roaming").
 - `CScriptEntity::process_sound_callbacks` (`script_entity.cpp`) delivers `who` as a Lua
   game object to the bound callback once per frame from the engine sound queue.
@@ -46,48 +46,55 @@
   `hear_priority = 0`, `hear_power = 0`, `hear_dist = 0`, `hear_time = 0`,
   `hear_voice_until = 0`. No module-level timer tables and no candidate table allocation
   per sound.
-- `classify_hear_sound(sound_type)` maps sound bits to numeric kinds (`quiet`, `bullet`,
-  monster kinds, `other`, or `0` for ignored) without creating `recognize_sound` strings.
+- Sound groups are pre-filtered at the start of `hear_callback` with `bit_and` checks,
+  before object queries; `recognize_sound()` is removed from the script.
 - `hear_callback(self, obj, who, sound_type, sound_position, sound_power)` (colon method:
   implicit `self` is the binder context, explicit `obj` is the NPC game object):
-  - cheap guards first: object/who valid, alive; cooldown `hear_voice_until <= now`;
-    scheme not `remark`/`wounded`/`actor_dialogs`; source not self/rat; source is an
-    alive stalker/monster/actor; classify sound and drop ignored/step sounds before any
-    position/visibility query;
-  - for stalker sources, determine enemy relation early and drop non-actionable sound
-    kinds; then run `best_enemy`, car/wounded/protected checks;
-  - distance `<= 150`; `visible = obj:see(who)` only when the branch needs it;
-  - classifies only voice-triggering modes:
-    - enemy stalker unseen quiet handling (`WPN_empty`/`WPN_reload`/`ITM_drop`/`ITM_use`):
+  - cheap guards and sound-group pre-filter first, then object/who validation, cooldown
+    `hear_voice_until <= now`, and scheme not `remark`/`wounded`/`actor_dialogs`;
+  - for stalker sources, determine enemy relation early and check the required sound bits
+    directly in the branch (`weapon_empty`/`weapon_reload`/`item_drop`/`item_use` for
+    enemies, `bullet_hit` for non-enemies); drop non-actionable sounds; for monsters drop
+    `monster_step`;
+  - then run `best_enemy`, car/wounded/protected checks, distance `<= 150`, and
+    `obj:see(who)` only when the branch needs it;
+  - selects only voice-triggering modes:
+    - enemy stalker unseen quiet handling:
       `HEAR_ENEMY_NEAR` if `dist <= 8 * sound_power` and `<= 60 m`, else
       `HEAR_ENEMY_FAR` if `dist <= 20 * sound_power` and `<= 90 m`;
-    - non-enemy stalker/actor unseen `BULLET` with `dist <= 40 m`: `HEAR_NEUTRAL`;
-    - monster unseen, non-`MST_step`, `dist > 25 * sound_power` and `<= 60 m`:
+    - non-enemy stalker/actor unseen `bullet_hit` with `dist <= 40 m`: `HEAR_NEUTRAL`;
+    - monster unseen, non-step, `dist > 25 * sound_power` and `<= 60 m`:
       `HEAR_MONSTER`;
-  - `queue_hear_candidate(self, mode, sound_power, who_dist)` stores priority
-    (`HEAR_ENEMY_NEAR = 2`; others `1`), mode, power, distance and `time_global()` in
-    the binder fields. Higher priority wins, equal priority latest wins. No `set_sight`,
-    no voice playback and no state mutation here.
+  - stores priority (`HEAR_ENEMY_NEAR = 2`; others `1`), mode, power, distance and
+    `time_global()` in the binder fields inline. Higher priority wins, equal priority
+    latest wins. No `set_sight`, no voice playback and no state mutation here.
 
 ### D2. Update-time attention roll and voice playback
 
 - `motivator_binder:update` calls `self:update_hear()` before `state_mgr:update()` when
   the object is alive and `self.hear_mode ~= nil`; without a queued candidate the
   update path costs one field check.
-- `update_hear` drops the candidate if older than `hear_candidate_lifetime`, voice
-  cooldown active, no state manager/`sm.combat`, dead/wounded, `best_enemy()` or
-  `best_danger()`, `sm.look_object ~= nil`, forbidden scheme, or the state has
-  `state.direction`/non-idle animation.
-- `hear_chance(mode, power, dist, sm)`: `HEAR_ENEMY_NEAR` `0.60` within `4 * power` else
-  `0.40`; `HEAR_ENEMY_FAR` `0.20`; `HEAR_NEUTRAL` `0.30`; `HEAR_MONSTER` `0.15`;
-  multiply by `1.15` when standing/idle or `0.85` when moving; cap at `0.95`. Failed
-  roll discards the candidate with no voice and no cooldown.
-- `apply_hear(mode, now)` only plays voice through the local `play_hear_voice` helper:
-  - `HEAR_ENEMY_NEAR`, `HEAR_ENEMY_FAR`, `HEAR_NEUTRAL` -> `hear_something`
-    (`5-10 s` cooldown);
-  - `HEAR_MONSTER` -> `nothing_there` (`15-25 s` cooldown);
-  - suppressed by `silent_level()`, `zombied` community, or an already playing sound
-    object; `play_no_feedback` targets the NPC object.
+- `update_hear` consumes the candidate and drops it if older than
+  `hear_candidate_lifetime`, voice cooldown active, no state manager/`sm.combat`,
+  dead/wounded, `best_enemy()` or `best_danger()`, `sm.look_object ~= nil`, forbidden
+  scheme, or the state has `state.direction`/non-idle animation.
+- Chance: `HEAR_ENEMY_NEAR` `0.60` within `4 * power` else `0.40`; `HEAR_ENEMY_FAR`
+  `0.20`; `HEAR_NEUTRAL` `0.30`; `HEAR_MONSTER` `0.15`; multiply by `1.15` when
+  standing/idle or `0.85` when moving; cap at `0.95`. Failed roll discards the candidate
+  with no voice and no cooldown.
+- Voice selection and playback are inline in `update_hear` and go through the standard
+  sound-theme pipeline (`sound_theme.theme` + `gamedata/config/misc/script_sound.ltx`)
+  instead of hardcoded sound paths:
+  - `HEAR_ENEMY_NEAR`, `HEAR_ENEMY_FAR`, `HEAR_NEUTRAL` -> `reac_hear`
+    (`[reac_hear_rnd]`, `5-10 s` cooldown);
+  - `HEAR_MONSTER` -> `reac_nothing` (`[reac_nothing_rnd]`, `15-25 s` cooldown);
+  - `reac_hear` is enabled in `sound_theme.theme` so lazy theme loading and start-up
+    prefetch cover it; `reac_nothing` was already declared;
+  - the selected theme is played with `xr_sound.set_sound_play(obj, theme)`, which
+    resolves the NPC's own `sound_prefix`/profile through `script_sound.ltx`, loads the
+    theme lazily and randomizes without immediate repeats;
+  - suppressed by `silent_level()`, `zombied` community, or active NPC sounds
+    (`obj:active_sound_count() > 0`), so an existing line is not interrupted.
 - No `hit()`, `stop_play_sound`, `set_sight` or movement/look calls remain in the sound
   path.
 
@@ -110,11 +117,14 @@
 
 - Ambient voice lines are now rarer and never guaranteed: visibility, distance/power,
   chance roll, stance modifier and voice cooldown all gate them. Tune the chance table
-  in `hear_chance` or ranges in `hear_callback` if needed.
+  in `update_hear` or ranges in `hear_callback` if needed.
+- Voice playback depends on `script_sound.ltx` having matching files for the NPC's
+  `sound_prefix`; missing files produce a `sound_theme` warning and silence instead of
+  a fallback path.
 - Removing scripted look means the NPC will no longer turn toward a heard sound unless
   the engine AI itself decides to; this is intentional because native reactions are
   preferred over the old unnatural head wrenching.
-- `hear_something` and `nothing_there` are voice-only flavor; they must not become a
+- `reac_hear` and `reac_nothing` are voice-only flavor; they must not become a
   backdoor to re-enable scripted sight in this change.
 
 ## Encoding / Verification

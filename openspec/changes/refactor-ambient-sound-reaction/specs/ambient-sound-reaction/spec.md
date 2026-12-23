@@ -33,20 +33,20 @@ and SHALL NOT use a protected-call wrapper or random timer-table gating.
 The voice reaction SHALL filter by source relation, sound type, visibility and distance
 so only atmospheric lines with a sensible cause are selected.
 
-#### Scenario: Suspicious hostile noise plays hear_something
+#### Scenario: Suspicious hostile noise plays the hear reaction
 
 - **WHEN** an enemy stalker makes an unseen empty/reload/drop/use sound within the
   scaled near or far range, or a non-enemy stalker/actor makes an unseen `BULLET` impact
   within 40 metres
-- **THEN** the candidate is eligible for the `hear_something` voice line (suspected
-  hostile presence)
+- **THEN** the candidate is eligible for the `reac_hear` voice theme (`[reac_hear_rnd]`,
+  suspected hostile presence)
 
-#### Scenario: Ambient monster noise plays nothing_there
+#### Scenario: Ambient monster noise plays the nothing reaction
 
 - **WHEN** an unseen monster makes a non-step sound beyond its attack range and within
   60 metres
-- **THEN** the candidate is eligible for the `nothing_there` voice line (ambient sound
-  occurred, no immediate danger)
+- **THEN** the candidate is eligible for the `reac_nothing` voice theme
+  (`[reac_nothing_rnd]`, ambient sound occurred, no immediate danger)
 
 #### Scenario: Irrelevant sounds are ignored
 
@@ -73,9 +73,10 @@ without a cooldown change.
 #### Scenario: Voice cooldown and silence controls
 
 - **WHEN** a voice line is played or the level is in the silent-level exception
-- **THEN** `hear_something` starts a `5-10 s` cooldown and `nothing_there` starts a
+- **THEN** `reac_hear` starts a `5-10 s` cooldown and `reac_nothing` starts a
   `15-25 s` cooldown; the silent-level exception suppresses voice reactions, already
-  playing sound objects are not restarted, and zombied NPCs do not play voice lines
+  playing NPC sounds are not interrupted (no `stop_play_sound`), and zombied NPCs do
+  not play voice lines
 
 ### Requirement: No artificial hit or forced aggression
 

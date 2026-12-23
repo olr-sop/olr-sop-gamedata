@@ -667,89 +667,6 @@ end
 ----------------------------------------------------------------------------------------------------------------------------------------------
 ----------------------------------------------------------------------------------------------------------------------------------------------
 
-function recognize_sound(sound_type)
-	-- Выясняем тип звука
-	local sn_t = "NIL"
-	
-	if bit_and(sound_type, snd_type.weapon) == snd_type.weapon then
-		sn_t = "WPN"
-		if bit_and(sound_type, snd_type.weapon_shoot) == snd_type.weapon_shoot then
-			sn_t = "WPN_shoot"
-		elseif bit_and(sound_type, snd_type.weapon_empty) == snd_type.weapon_empty then
-			sn_t = "WPN_empty"
-		elseif bit_and(sound_type, snd_type.weapon_bullet_hit) == snd_type.weapon_bullet_hit then
-			sn_t = "WPN_hit"
-		elseif bit_and(sound_type, snd_type.weapon_reload) == snd_type.weapon_reload then
-			sn_t = "WPN_reload"
-		end
-	elseif bit_and(sound_type, snd_type.item) == snd_type.item then
-		sn_t = "ITM"
-		if bit_and(sound_type, snd_type.item_pick_up) == snd_type.item_pick_up then
-			sn_t = "ITM_pckup"
-		elseif bit_and(sound_type, snd_type.item_drop) == snd_type.item_drop then
-			sn_t = "ITM_drop"
-		elseif bit_and(sound_type, snd_type.item_hide) == snd_type.item_hide then
-			sn_t = "ITM_hide"
-		elseif bit_and(sound_type, snd_type.item_take) == snd_type.item_take then
-			sn_t = "ITM_take"
-		elseif bit_and(sound_type, snd_type.item_use) == snd_type.item_use then
-			sn_t = "ITM_use"
-		end
-	elseif bit_and(sound_type, snd_type.monster) == snd_type.monster then
-		sn_t = "MST"
-		if bit_and(sound_type, snd_type.monster_die) == snd_type.monster_die then
-			sn_t = "MST_die"
-		elseif bit_and(sound_type, snd_type.monster_injure) == snd_type.monster_injure then
-			sn_t = "MST_damage"
-		elseif bit_and(sound_type, snd_type.monster_step) == snd_type.monster_step then
-			sn_t = "MST_step"
-		elseif bit_and(sound_type, snd_type.monster_talk) == snd_type.monster_talk then
-			sn_t = "MST_talk"
-		elseif bit_and(sound_type, snd_type.monster_attack) == snd_type.monster_attack then
-			sn_t = "MST_attack"
-		elseif bit_and(sound_type, snd_type.monster_eat) == snd_type.monster_eat then
-			sn_t = "MST_eat"
-		end
-	elseif sound_type == snd_type.attack then
-		sn_t = "ATTCK"
-	elseif sound_type == snd_type.bullet_hit then
-		sn_t = "BULLET"
-	elseif sound_type == snd_type.die then
-		sn_t = "DIE"
-	elseif sound_type == snd_type.injure then
-		sn_t = "INJURE"
-	end
-	
-	return sn_t
-end
-
-local hear_something = {
-
-[1] = [[characters_voice\human_01\stalker\reactions\hear_something\hear_1]],
-[2] = [[characters_voice\human_01\stalker\reactions\hear_something\hear_2]],
-[3] = [[characters_voice\human_01\stalker\reactions\hear_something\hear_3]],
-[4] = [[characters_voice\human_01\stalker\reactions\hear_something\hear_4]],
-[5] = [[characters_voice\human_01\stalker\reactions\hear_something\hear_5]],
-[6] = [[characters_voice\human_01\stalker\reactions\hear_something\hear_6]],
-[7] = [[characters_voice\human_01\stalker\reactions\hear_something\hear_7]],
-[8] = [[characters_voice\human_01\stalker\reactions\hear_something\hear_8]],
-[9] = [[characters_voice\human_01\stalker\reactions\hear_something\hear_9]]
-
-}
-
-local nothing_there = {
-
-[1] = [[characters_voice\human_01\stalker\reactions\nothing\nothing_1]],
-[2] = [[characters_voice\human_01\stalker\reactions\nothing\nothing_2]],
-[3] = [[characters_voice\human_01\stalker\reactions\nothing\nothing_3]],
-[4] = [[characters_voice\human_01\stalker\reactions\nothing\nothing_4]],
-[5] = [[characters_voice\human_01\stalker\reactions\nothing\nothing_5]],
-[6] = [[characters_voice\human_01\stalker\reactions\nothing\nothing_6]],
-[7] = [[characters_voice\human_01\stalker\reactions\nothing\nothing_7]]
-
-}
-
-
 function silent_level()
 	if level.name() == "l15_generators" then
 		return true 
@@ -763,97 +680,27 @@ local HEAR_ENEMY_FAR = 2
 local HEAR_NEUTRAL = 3
 local HEAR_MONSTER = 4
 
-local HEAR_SND_QUIET = 1
-local HEAR_SND_BULLET = 2
-local HEAR_SND_MONSTER = 3
-local HEAR_SND_MONSTER_STEP = 4
-local HEAR_SND_OTHER = 5
-
 local clsid_rat = clsid.rat
 local clsid_rat_s = clsid.rat_s
 local bit_and = bit_and
 local snd_weapon = snd_type.weapon
-local snd_weapon_shoot = snd_type.weapon_shoot
 local snd_weapon_empty = snd_type.weapon_empty
-local snd_weapon_bullet_hit = snd_type.weapon_bullet_hit
 local snd_weapon_reload = snd_type.weapon_reload
 local snd_item = snd_type.item
-local snd_item_pick_up = snd_type.item_pick_up
 local snd_item_drop = snd_type.item_drop
-local snd_item_hide = snd_type.item_hide
-local snd_item_take = snd_type.item_take
 local snd_item_use = snd_type.item_use
 local snd_monster = snd_type.monster
-local snd_monster_die = snd_type.monster_die
-local snd_monster_injure = snd_type.monster_injure
 local snd_monster_step = snd_type.monster_step
-local snd_monster_talk = snd_type.monster_talk
-local snd_monster_attack = snd_type.monster_attack
-local snd_monster_eat = snd_type.monster_eat
 local snd_bullet_hit = snd_type.bullet_hit
-
-local function classify_hear_sound(sound_type)
-	if bit_and(sound_type, snd_weapon) == snd_weapon then
-		if bit_and(sound_type, snd_weapon_shoot) == snd_weapon_shoot then
-			return HEAR_SND_OTHER
-		elseif bit_and(sound_type, snd_weapon_empty) == snd_weapon_empty then
-			return HEAR_SND_QUIET
-		elseif bit_and(sound_type, snd_weapon_bullet_hit) == snd_weapon_bullet_hit then
-			return HEAR_SND_OTHER
-		elseif bit_and(sound_type, snd_weapon_reload) == snd_weapon_reload then
-			return HEAR_SND_QUIET
-		end
-		return HEAR_SND_OTHER
-	elseif bit_and(sound_type, snd_item) == snd_item then
-		if bit_and(sound_type, snd_item_pick_up) == snd_item_pick_up then
-			return HEAR_SND_OTHER
-		elseif bit_and(sound_type, snd_item_drop) == snd_item_drop then
-			return HEAR_SND_QUIET
-		elseif bit_and(sound_type, snd_item_hide) == snd_item_hide then
-			return HEAR_SND_OTHER
-		elseif bit_and(sound_type, snd_item_take) == snd_item_take then
-			return HEAR_SND_OTHER
-		elseif bit_and(sound_type, snd_item_use) == snd_item_use then
-			return HEAR_SND_QUIET
-		end
-		return HEAR_SND_OTHER
-	elseif bit_and(sound_type, snd_monster) == snd_monster then
-		if bit_and(sound_type, snd_monster_die) == snd_monster_die then
-			return HEAR_SND_MONSTER
-		elseif bit_and(sound_type, snd_monster_injure) == snd_monster_injure then
-			return HEAR_SND_MONSTER
-		elseif bit_and(sound_type, snd_monster_step) == snd_monster_step then
-			return HEAR_SND_MONSTER_STEP
-		elseif bit_and(sound_type, snd_monster_talk) == snd_monster_talk then
-			return HEAR_SND_MONSTER
-		elseif bit_and(sound_type, snd_monster_attack) == snd_monster_attack then
-			return HEAR_SND_MONSTER
-		elseif bit_and(sound_type, snd_monster_eat) == snd_monster_eat then
-			return HEAR_SND_MONSTER
-		end
-		return HEAR_SND_MONSTER
-	elseif sound_type == snd_bullet_hit then
-		return HEAR_SND_BULLET
-	elseif sound_type == snd_type.attack or sound_type == snd_type.die or sound_type == snd_type.injure then
-		return HEAR_SND_OTHER
-	end
-	return 0
-end
-
-local function queue_hear_candidate(self, mode, sound_power, who_dist)
-	local priority = (mode == HEAR_ENEMY_NEAR) and 2 or 1
-	if self.hear_mode ~= nil and self.hear_priority > priority then
-		return
-	end
-	self.hear_mode = mode
-	self.hear_priority = priority
-	self.hear_power = sound_power
-	self.hear_dist = who_dist
-	self.hear_time = time_global()
-end
 
 function motivator_binder:hear_callback(obj, who, sound_type, sound_position, sound_power)
 	if obj == nil or who == nil or not sound_type or sound_position == nil or not sound_power then
+		return
+	end
+	local is_weapon = bit_and(sound_type, snd_weapon) == snd_weapon
+	local is_item = bit_and(sound_type, snd_item) == snd_item
+	local is_monster = bit_and(sound_type, snd_monster) == snd_monster
+	if not (is_weapon or is_item or is_monster or sound_type == snd_bullet_hit) then
 		return
 	end
 	if not obj:alive() then
@@ -882,22 +729,24 @@ function motivator_binder:hear_callback(obj, who, sound_type, sound_position, so
 	if not who:alive() then
 		return
 	end
-	local kind = classify_hear_sound(sound_type)
-	if kind == 0 or kind == HEAR_SND_MONSTER_STEP then
-		return
-	end
+
 	local is_stalker = IsStalker(who, who_clsid)
 	local is_enemy = false
 	if is_stalker then
 		is_enemy = obj:relation(who) == game_object.enemy
 		if is_enemy then
-			if kind ~= HEAR_SND_QUIET then
+			local quiet = (is_weapon and ((bit_and(sound_type, snd_weapon_empty) == snd_weapon_empty) or (bit_and(sound_type, snd_weapon_reload) == snd_weapon_reload)))
+				or (is_item and ((bit_and(sound_type, snd_item_drop) == snd_item_drop) or (bit_and(sound_type, snd_item_use) == snd_item_use)))
+			if not quiet then
 				return
 			end
-		elseif kind ~= HEAR_SND_BULLET then
+		elseif sound_type ~= snd_bullet_hit then
 			return
 		end
+	elseif not IsMonster(who, who_clsid) or bit_and(sound_type, snd_monster_step) == snd_monster_step then
+		return
 	end
+
 	if obj:best_enemy() then
 		return
 	end
@@ -912,46 +761,30 @@ function motivator_binder:hear_callback(obj, who, sound_type, sound_position, so
 		return
 	end
 
+	local mode
 	if is_stalker then
 		if is_enemy then
 			if who_dist <= 20 * sound_power and who_dist <= 90 and not obj:see(who) then
-				if who_dist <= 8 * sound_power and who_dist <= 60 then
-					queue_hear_candidate(self, HEAR_ENEMY_NEAR, sound_power, who_dist)
-				else
-					queue_hear_candidate(self, HEAR_ENEMY_FAR, sound_power, who_dist)
-				end
+				mode = (who_dist <= 8 * sound_power and who_dist <= 60) and HEAR_ENEMY_NEAR or HEAR_ENEMY_FAR
 			end
 		elseif who_dist <= 40 and not obj:see(who) then
-			queue_hear_candidate(self, HEAR_NEUTRAL, sound_power, who_dist)
+			mode = HEAR_NEUTRAL
 		end
-	elseif IsMonster(who, who_clsid) then
-		if who_dist > 25 * sound_power and who_dist <= 60 and not obj:see(who) then
-			queue_hear_candidate(self, HEAR_MONSTER, sound_power, who_dist)
-		end
+	elseif who_dist > 25 * sound_power and who_dist <= 60 and not obj:see(who) then
+		mode = HEAR_MONSTER
 	end
-end
-
-local function hear_chance(mode, power, dist, sm)
-	local chance
-	if mode == HEAR_ENEMY_NEAR then
-		chance = (dist <= 4 * power) and 0.60 or 0.40
-	elseif mode == HEAR_ENEMY_FAR then
-		chance = 0.20
-	elseif mode == HEAR_NEUTRAL then
-		chance = 0.30
-	else
-		chance = 0.15
+	if mode == nil then
+		return
 	end
-	local state = sm and state_lib.states[sm.target_state]
-	if state == nil or state.movement == nil or (move ~= nil and state.movement == move.stand) then
-		chance = chance * 1.15
-	else
-		chance = chance * 0.85
+	local priority = (mode == HEAR_ENEMY_NEAR) and 2 or 1
+	if self.hear_mode ~= nil and self.hear_priority > priority then
+		return
 	end
-	if chance > 0.95 then
-		chance = 0.95
-	end
-	return chance
+	self.hear_mode = mode
+	self.hear_priority = priority
+	self.hear_power = sound_power
+	self.hear_dist = who_dist
+	self.hear_time = time_global()
 end
 
 function motivator_binder:update_hear()
@@ -960,75 +793,69 @@ function motivator_binder:update_hear()
 		return
 	end
 	local now = time_global()
+	self.hear_mode = nil
 	if now - self.hear_time > hear_candidate_lifetime or self.hear_voice_until > now then
-		self.hear_mode = nil
 		return
 	end
 	local st = self.st
 	local sm = st and st.state_mgr
 	if sm == nil or sm.combat or not self.object:alive() or xr_wounded.is_wounded(self.object) then
-		self.hear_mode = nil
 		return
 	end
-	if self.object:best_enemy() or self.object:best_danger() then
-		self.hear_mode = nil
-		return
-	end
-	if sm.look_object ~= nil then
-		self.hear_mode = nil
+	if self.object:best_enemy() or self.object:best_danger() or sm.look_object ~= nil then
 		return
 	end
 	local actsch = st.active_scheme
 	if actsch and (actsch == "remark" or actsch == "wounded" or actsch == "actor_dialogs") then
-		self.hear_mode = nil
 		return
 	end
 	local state = state_lib.states[sm.target_state]
 	if state ~= nil and (state.direction ~= nil or (state.animation ~= nil and state.animation ~= "idle")) then
-		self.hear_mode = nil
 		return
 	end
-	local power = self.hear_power
-	local dist = self.hear_dist
-	self.hear_mode = nil
-	local chance = hear_chance(mode, power, dist, sm)
-	if chance <= 0 or mrandom() >= chance then
-		return
-	end
-	self:apply_hear(mode, now)
-end
-
-local function play_hear_voice(self, names, count, cooldown_min, cooldown_max, now)
-	if self.hear_voice_until > now then
+	if silent_level() then
 		return
 	end
 	local obj = self.object
 	if obj:character_community() == "zombied" then
 		return
 	end
-	local snd_name = names[mrandom(1, count)]
-	if not snd_name then
-		return
-	end
-	local snd_obj = xr_sound.get_safe_sound_object(snd_name)
-	if not snd_obj or snd_obj:playing() then
-		return
-	end
-	snd_obj:play_no_feedback(obj, sound_object.s3d, 0, obj:position(), 1.0)
-	self.hear_voice_until = now + mrandom(cooldown_min, cooldown_max)
-end
 
-function motivator_binder:apply_hear(mode, now)
-	if silent_level() then
+	local chance
+	if mode == HEAR_ENEMY_NEAR then
+		chance = (self.hear_dist <= 4 * self.hear_power) and 0.60 or 0.40
+	elseif mode == HEAR_ENEMY_FAR then
+		chance = 0.20
+	elseif mode == HEAR_NEUTRAL then
+		chance = 0.30
+	else
+		chance = 0.15
+	end
+	if state == nil or state.movement == nil or (move ~= nil and state.movement == move.stand) then
+		chance = chance * 1.15
+	else
+		chance = chance * 0.85
+	end
+	if chance > 0.95 then
+		chance = 0.95
+	end
+	if mrandom() >= chance then
 		return
 	end
+
+	local theme = "reac_hear"
+	local cooldown_min = 5000
+	local cooldown_max = 10000
 	if mode == HEAR_MONSTER then
-		-- Ambient monster noise, no immediate danger ("mutants are roaming").
-		play_hear_voice(self, nothing_there, 7, 15000, 25000, now)
-	else
-		-- Suspicious noise: suspected hostile presence ("what was that?").
-		play_hear_voice(self, hear_something, 9, 5000, 10000, now)
+		theme = "reac_nothing"
+		cooldown_min = 15000
+		cooldown_max = 25000
 	end
+	if obj:active_sound_count() > 0 then
+		return
+	end
+	xr_sound.set_sound_play(obj, theme)
+	self.hear_voice_until = now + mrandom(cooldown_min, cooldown_max)
 end
 
 ----------------------------------------------------------------------------------------------------------------------------------------------

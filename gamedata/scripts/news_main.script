@@ -6,8 +6,6 @@ local bInit = false
 
 local timer_blow_showed = 0
 local timer_blow_freq = 10 * 60
-local pending_daytime = {}
-local daytime_slot = 0
 
 -- Задаём промежуток для рандома проверки игровых новостей
 local min_time_rnd = utils.cfg_get_float(ini_sys, "news_main_settings", "min_time_checknews", 180)
@@ -189,6 +187,28 @@ end
 
 function init()
 	cleanup_seeing_news()
+	-- pending_daytime/daytime_slot хранятся в xvars; для старых сохранений
+	-- создаём ключи лениво и уводим счётчик выше старых таймеров news_daytime_N.
+	if xvars then
+		if not xvars.pending_daytime then
+			xvars.pending_daytime = {}
+		end
+		if xvars.daytime_slot == nil then
+			local max_slot = 0
+			local olr = xvars.olr and xvars.olr(true)
+			if type(olr) == "table" then
+				for k, v in pairs(olr) do
+					if type(k) == "string" and type(v) == "string" and string.find(k, "^gt_name_") then
+						local n = tonumber(string.match(v, "^news_daytime_(%d+)$"))
+						if n and n > max_slot then
+							max_slot = n
+						end
+					end
+				end
+			end
+			xvars.daytime_slot = max_slot
+		end
+	end
 	if (bInit == false) then
 		news_data.Init()
 		time_factor = ini_sys:r_float("alife","time_factor")	    
@@ -202,8 +222,6 @@ function init()
 		timer_alife_showed = get_game_minutes() - math.random(timer_alife_freq)
 		timer_daytime_showed = get_game_minutes() - math.random(timer_daytime_freq)
 		timer_blow_showed = get_game_minutes() - math.random(timer_blow_freq)
-		pending_daytime = {}
-		daytime_slot = 0
 		
 		rel_enemy,rel_friend = utils.cfg_get_number(ini_sys, "game_relations", "goodwill_enemy", nil, false, -1000), utils.cfg_get_number(ini_sys, "game_relations", "goodwill_friend", nil, false, 1000)
 	
@@ -1671,18 +1689,27 @@ end
 -- Планирует сообщение, привязанное к периоду суток.
 -- Если период сменился (сон, переброс времени) - сообщение отбрасывается.
 function schedule_daytime(text, from, delay, showtime, section, period)
-	daytime_slot = daytime_slot + 1
-	local slot = daytime_slot
-	pending_daytime[slot] = {text = text, from = from, showtime = showtime, section = section, period = period}
+	if not xvars.pending_daytime then
+		xvars.pending_daytime = {}
+	end
+	local slot = (xvars.daytime_slot or 0) + 1
+	xvars.daytime_slot = slot
+	xvars.pending_daytime[slot] = {text = text, from = from, showtime = showtime, section = section, period = period}
 	olr_timers.st_timer_game("news_daytime_"..slot, delay, "news_main.show_daytime_pending("..slot..")")
 end
 
 function show_daytime_pending(slot)
-	local p = pending_daytime[slot]
+	if not xvars.pending_daytime then return end
+	local p = xvars.pending_daytime[slot]
 	if (p == nil) then return end
-	pending_daytime[slot] = nil
-	if (get_day_period() ~= p.period) then return end
-	show_news(p.text, p.from, 0, p.showtime, p.section)
+	local text = p.text
+	local from = p.from
+	local showtime = p.showtime
+	local section = p.section
+	local period = p.period
+	xvars.pending_daytime[slot] = nil
+	if (get_day_period() ~= period) then return end
+	show_news(text, from, 0, showtime, section)
 end
 
 function on_daytime()

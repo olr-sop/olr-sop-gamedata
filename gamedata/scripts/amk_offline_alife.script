@@ -2585,9 +2585,10 @@ function now_trade_ofl_bar(obj)
 		return false -- бармен свалил
 	end
 
+	-- Плата НПС за проданное в баре: 30-50% от стоимости каждого предмета
+	-- (стоимость берётся через get_item_cost из ini_sys, как в оригинальном AMK).
 	local old_m = 0
 	local new_mon = 0
-	local art_cnt = 0
 	local curmoney = 0
 
 	local sim = alife()
@@ -2599,7 +2600,6 @@ function now_trade_ofl_bar(obj)
 				local itm = sim:object(list[idx].id)
 				if itm and itm:name() == list[idx].name and itm.parent_id == obj.id then
 					if isArtefact(itm) or isWeapon(itm) then
-						art_cnt = art_cnt + 1
 						if jan_profesor then
 							sim:create(itm:section_name(), jan_profesor.position, jan_profesor.m_level_vertex_id, jan_profesor.m_game_vertex_id, jan_profesor.id)
 						end
@@ -2613,11 +2613,14 @@ function now_trade_ofl_bar(obj)
 							end
 						end
 						if jan_profesor then
+							local cost = get_item_cost(itm)
+							if cost and cost > 0 then
+								new_mon = new_mon + math.floor(cost * math.random(30, 50) / 100)
+							end
 							olr.del_by_name(itm:name())
 							table.remove(list, idx)
 						end
 					elseif isAmmo(itm) then
-						art_cnt = art_cnt + 1
 						if jan_profesor then
 							local pk = get_netpk(itm, 1)
 							local sizepack = 0
@@ -2649,6 +2652,10 @@ function now_trade_ofl_bar(obj)
 									end
 								end
 							end
+							local cost = get_item_cost(itm)
+							if cost and cost > 0 then
+								new_mon = new_mon + math.floor(cost * math.random(30, 50) / 100)
+							end
 							olr.del_by_name(itm:name())
 							table.remove(list, idx)
 						end
@@ -2665,10 +2672,6 @@ function now_trade_ofl_bar(obj)
 			local data = pk:get()
 			old_m = data.money or 0
 			npcname = data.character_name or ""
-			-- Пока фиксированная плата за каждый проданный предмет. Стоимость оффлайн-
-			-- предмета при этом доступна через get_item_cost(itm): она читается из ini_sys
-			-- по section_name, без обращения к онлайн-объекту.
-			new_mon = 100 * art_cnt
 			curmoney = old_m + new_mon
 			data.money = curmoney
 			pk:set(data)

@@ -467,7 +467,7 @@ end
 
 local offline_pass = nil
 local OFFLINE_BATCH = 10
-local OFFLINE_BUDGET_US = 2000
+local OFFLINE_BUDGET_MS = 2
 
 local function stop_offline_pass()
 	offline_pass = nil
@@ -519,13 +519,9 @@ local function process_offline_batch(limit)
 	pass_objs = {}
 	local stop = false
 
-	local pt = profile_timer()
-	pt:start()
+	local t0 = time_global_async()
 	for i = 1, limit do
 		if pass.index > pass.take then break end
-		-- OLR: budget per batch; check before a victim, so one slow
-		-- collect_info can overshoot only by its own cost.
-		if pt:time() >= OFFLINE_BUDGET_US then break end
 		local rec = pass.stl[pass.pool[pass.index]]
 		pass.index = pass.index + 1
 		if rec then
@@ -539,6 +535,9 @@ local function process_offline_batch(limit)
 				end
 			end
 		end
+		-- OLR: budget per batch; one slow collect_info can overshoot
+		-- only by its own cost, then stop before the next victim.
+		if time_global_async() - t0 >= OFFLINE_BUDGET_MS then break end
 	end
 
 	pass_objs = nil
@@ -727,7 +726,7 @@ function collect_info(victim, map)
 			for a = 1, #(off_npcs[map].anoms) do
 				if off_npcs[map].anoms[a] then
 					local anom = pass_obj(off_npcs[map].anoms[a].id)
-					if (anom and anom.can_switch_online and anom:can_switch_online() and anom:name() == off_npcs[map].anoms[a].name and victim.position:distance_to_sqr(anom.position) < look_radius_anom and sobj_is_far(anom, to_actor)) then
+					if (anom and anom.can_switch_online and anom:can_switch_online() and anom:name() == off_npcs[map].anoms[a].name and victim.position:distance_to_sqr(anom.position) < look_radius_anom * look_radius_anom and sobj_is_far(anom, to_actor)) then
 						table.insert(vdata.anoms, {id = anom.id, name = anom:name()})
 						--log1("составляем список anom в зоне  видимости "..anom:name().." ")
 						--news_manager.send_tip(db.actor, "составляем список артов в зоне  видимости "..artefact:name().."", nil, "default", 9000)
@@ -1721,31 +1720,24 @@ function on_anoms_found(victim, vdata)
 		--log1("skip anom death - go to trade "..victim:name().." ")
 		return
 	end
-	local obj, v_obj
-	local object
-	local v_id = victim.id
+	local anom_obj = nil
 	for i = 1, #(vdata.anoms) do
-		v_obj = vdata.anoms[i]
-		if (v_obj) then
-			object = alife():object(v_obj.id)
-			if (object and object:name() == v_obj.name) then
-				if IsStalker(victim) and victim:alive() and math.random() > 0.25 then -- теперь только с 25% шансом убиваемся в аномалии, а то как маленькие, возможно можно сделать по ранговости еще 
-					--log1("cталкер "..victim:name().." умер в аномалии "..object:name().." на уровне "..object.level_name.."")
-					--olr.add_spot_on_map( victim.id,"esc_stalker_fox_location",victim:name() )
-					--this.on_death(victim.id) -- зачем еще раз если мы и так в olr.kill_offline_stalker это делаем
-					news_main.on_offline_death(victim, object, nil)
-					--xvars.dead_in_offline[victim:name()] = true -- аналогично
-					set_npc_health(victim, 0)
-					local sect = object:section_name()
-					if is_no_expl_anoms(sect) then
-						--log1("cталкер ТЕЛЕП В АНОМАЛИЮ "..victim:name().." умер в аномалии "..object:name().." на уровне "..object.level_name.."")
-						--olr.add_spot_on_map( victim.id,"esc_stalker_fox_location",victim:name() )
-						alife():teleport_object(victim.id,object.m_game_vertex_id,object.m_level_vertex_id,object.position)
-					end
-				else
-					--log1("хз кто "..victim:name().." умер в аномалии "..object:name().." на уровне "..object.level_name.."")
-				end
+		local v_obj = vdata.anoms[i]
+		if v_obj then
+			local object = alife():object(v_obj.id)
+			if object and object:name() == v_obj.name then
+				anom_obj = object
+				break
 			end
+		end
+	end
+	if anom_obj and IsStalker(victim) and victim:alive() and math.random() < 0.25 then
+		-- 25% chance to die in an anomaly, 75% to get out
+		news_main.on_offline_death(victim, anom_obj, nil)
+		set_npc_health(victim, 0)
+		local sect = anom_obj:section_name()
+		if is_no_expl_anoms(sect) then
+			alife():teleport_object(victim.id, anom_obj.m_game_vertex_id, anom_obj.m_level_vertex_id, anom_obj.position)
 		end
 	end
 end
@@ -2442,14 +2434,15 @@ function process_trade(npc)
 						return get_item_cost(a) > get_item_cost(b)
 					end
 				)
-				local zz = sell_list[1]
-				if zz and b_stalker == true and (get_item_cost(zz) >= sell_limit) then
-					--log1("Offline: "..npc:name().." собирается продать через новости "..zz:name())
-					if not announced_trade[zz.id] then
-						announced_trade[zz.id] = true
-						news_main.on_offline_trade(npc, zz)
+				if b_stalker == true then
+					for i = 1, #(sell_list) do
+						local zz = sell_list[i]
+						if zz and get_item_cost(zz) >= sell_limit and not announced_trade[zz.id] then
+							announced_trade[zz.id] = true
+							news_main.on_offline_trade(npc, zz)
+							break
+						end
 					end
-					table.remove(sell_list, 1)
 				end
 			end
 
@@ -2511,14 +2504,14 @@ function now_trade_ofl_bar(obj)
 						art_cnt = art_cnt + 1
 						if jan_profesor then
 							local pk = get_netpk(itm, 1)
-							if pk then
+							local sizepack = 0
+							if pk and pk:isOk() then
 								local data = pk:get()
-								sizepack = data.ammo_left
+								sizepack = data.ammo_left or 0
 							end
 							local rndtob = math.random(1, 2)
-							if rndtob == 1 then
-								sim:create(itm:section_name(), jan_profesor.position, jan_profesor.m_level_vertex_id, jan_profesor.m_game_vertex_id, jan_profesor.id)
-								se_respawn.create_ammo(itm:section_name(),jan_profesor.position,jan_profesor.m_level_vertex_id,jan_profesor.m_game_vertex_id,jan_profesor.id,sizepack)
+							if rndtob == 1 and sizepack > 0 then
+								se_respawn.create_ammo(itm:section_name(), jan_profesor.position, jan_profesor.m_level_vertex_id, jan_profesor.m_game_vertex_id, jan_profesor.id, sizepack)
 							end
 							--log1("sell ammo bar")
 							if flgwpna == false then
@@ -2549,15 +2542,13 @@ function now_trade_ofl_bar(obj)
 				end
 			end
 		end
-	end
 
 		local npcname = ""
-
 		local pk = get_netpk(obj)
-		if pk:isOk() then
+		if pk and pk:isOk() then
 			local data = pk:get()
-			old_m = data.money
-			npcname = data.character_name
+			old_m = data.money or 0
+			npcname = data.character_name or ""
 			new_mon = 100 * art_cnt
 			curmoney = old_m + new_mon
 			data.money = curmoney
@@ -2570,6 +2561,7 @@ function now_trade_ofl_bar(obj)
 				news_manager.send_tip(db.actor, "st_amk_offline_alife_npc_leave_zone", 3, "news", 19000, nil, nil, true, npcname)
 			end
 		end
+	end
 	--news_manager.send_tip(db.actor, "продажа офл в БАРЕ end: "..obj:name().." curmoney - "..curmoney.." ", nil, "freedom", 9000)
 end
 

@@ -43,8 +43,17 @@ function get_key(npc)
 	
 	-- апдейт таблиц :) не мен€ть!
 	if xr_sound.key_by_id[npc:id()] ~= key then
-		if xr_sound.group_idle[xr_sound.key_by_id[npc:id()]] ~= nil	then
-		   xr_sound.group_idle[xr_sound.key_by_id[npc:id()]].num_in_group = xr_sound.group_idle[xr_sound.key_by_id[npc:id()]].num_in_group - 1
+		local old_key = xr_sound.key_by_id[npc:id()]
+		if old_key ~= nil and xr_sound.group_idle[old_key] ~= nil then
+			local old_group = xr_sound.group_idle[old_key]
+			old_group.num_in_group = (old_group.num_in_group or 0) - 1
+			if old_group.last_npc == npc:id() then
+				old_group.busy = false
+				old_group.last_npc = nil
+			end
+			if old_group.num_in_group <= 0 then
+				xr_sound.group_idle[old_key] = nil
+			end
 		end
 		xr_sound.key_by_id[npc:id()] = key
 		if xr_sound.group_idle[key] == nil then
@@ -54,6 +63,29 @@ function get_key(npc)
 		end
 	end
 	return key
+end
+
+function release_npc(npc_or_id)
+	local id = type(npc_or_id) == "number" and npc_or_id or (npc_or_id and npc_or_id:id())
+	if id == nil then
+		return
+	end
+	db.sound[id] = nil
+	local key = xr_sound.key_by_id[id]
+	if key ~= nil then
+		xr_sound.key_by_id[id] = nil
+		local group_table = xr_sound.group_idle[key]
+		if group_table ~= nil then
+			group_table.num_in_group = (group_table.num_in_group or 0) - 1
+			if group_table.last_npc == id then
+				group_table.busy = false
+				group_table.last_npc = nil
+			end
+			if group_table.num_in_group <= 0 then
+				xr_sound.group_idle[key] = nil
+			end
+		end
+	end
 end
 	
 -----------------------------------------------------------------------------------------------------------------------------------
@@ -114,15 +146,14 @@ function set_sound(npc, sound, now, into_timeout)
 	end
 end
 
-function set_sound_play(npc, sound, timeout)
+function set_sound_play(npc, sound, timeout, caller)
 	printf("*SND* play SND to [%s] for [%s]", utils.to_str(sound), npc:name())
 	local npc_id = npc:id()
 	if db.sound[npc_id] == nil then db.sound[npc_id] = {} end
 	if db.sound[npc_id].last_snd == nil then
 		db.sound[npc_id].last_snd = {}
 	end
-	stop_play_sound(npc)
-	this.play_sound(npc, parse_names(sound), timeout)
+	return this.play_sound(npc, parse_names(sound), timeout, true, caller or "xr_sound.set_sound_play")
 end
 
 function update(npc)
@@ -143,7 +174,12 @@ function update(npc)
 	
 	if group_table.busy == true then
 		if group_table.last_npc ~= npc_id then
-			return
+			if group_table.last_npc == nil or level.object_by_id(group_table.last_npc) == nil then
+				group_table.busy = false
+				group_table.last_npc = nil
+			else
+				return
+			end
 		end
 		if npc:active_sound_count() == 0 then
 			group_table.busy = false
@@ -163,7 +199,7 @@ function update(npc)
 	if group_table.begin == nil or
 	   time_global() - group_table.begin >= group_table.idle
 	then
-		this.play_sound(npc, db.sound[npc_id].snd)
+		this.play_sound(npc, db.sound[npc_id].snd, nil, false, "xr_sound.update")
 		if group_table.idle == nil then
 			group_table.idle = 0
 		end
@@ -174,95 +210,121 @@ function update(npc)
 end
 
 
-function play_sound(npc, themes, timeout)
+function play_sound(npc, themes, timeout, stop_before_play, caller)
 	local mrandom = math.random
+	local caller_tag = caller or "xr_sound.play_sound"
+	local function log_failure(level, reason, snd)
+		if sound_theme.log_event == nil then
+			return
+		end
+		local theme_name = snd and snd.theme or nil
+		sound_theme.log_event(level, reason, {
+			caller = caller_tag,
+			npc_id = npc:id(),
+			npc = npc:name(),
+			profile = npc:profile_name(),
+			community = npc:character_community(),
+			sound_prefix = npc:sound_prefix(),
+			theme = theme_name,
+			rnd_max = snd and snd.rnd_max or nil,
+			into_max = snd and snd.into_max or nil,
+		}, tostring(theme_name) .. "|" .. tostring(caller_tag))
+	end
+
 	-- нужно составить список тем
 	local snd_table = {}
-	local t = 0		
+	local t = 0
 	for k,v in pairs(themes) do
-		snd_table[t] = {}
 		if sound_theme.theme[v] ~= nil then
-			snd_table[t].theme = v
+			snd_table[t] = { theme = v }
 			sound_theme.ensure_theme(npc, v)
 			tracy.ZoneBeginN("sound.get_sound")
 			tracy.ZoneText(npc:name() .. " " .. tostring(v))
 			get_sound(sound_theme.theme[v], snd_table[t], npc)
 			tracy.ZoneEnd()
+			t = t + 1
 		else
-			log1(string.format("!!! ERROR: ILLEGAL PLAY SOUND!!! [%s] for [%s]", v, npc:name()))
+			log_failure("!", "theme_not_registered", { theme = v })
 		end
-		t = t + 1
-	end	
-	--printf("*")
-	--print_table(snd_table)
-	if t == 0 then return end
-	-- из списка тем выбираем одну.	
+	end
+	if t == 0 then
+		return false, "theme_not_registered", nil
+	end
+	-- из списка тем выбираем одну.
 	local snd = snd_table[mrandom(0, t-1)]
-	if snd ~= nil then
-		--printf("!")
-		--print_table(snd)
-		if snd.min_snd == nil then return end
-		local npc_id = npc:id()
-		local group_table = xr_sound.group_idle[get_key(npc)]
-		group_table.idle = mrandom(snd.min_snd, snd.max_snd)*1000
-		if group_table.last_snd	== nil then
-			group_table.last_snd = {}
-		end
-		-- необходимо ли нам играть into или rnd звуки
-		if snd.into_max ~= nil and
-			snd.into_max > 0
-		then
-			if db.sound[npc_id].last_snd[snd.into_id] == snd.into_max - 1 then
-				if snd.into_cycled == true then
-					db.sound[npc_id].last_snd[snd.into_id] = nil 
-				else
-					return
-				end
-			end
-			
-			-- играем входные
-			if db.sound[npc_id].last_snd[snd.into_id] == nil then db.sound[npc_id].last_snd[snd.into_id] = -1 end
-			
-			--printf("*SND* play seq [%s] for [%s]", db.sound[npc_id].last_snd[snd.into_id]+1, npc:name())
-			process_tutor_on_sound(snd.theme)
-			tracy.ZoneBeginN("sound.npc_play")
-			npc:play_sound(snd.into_id, 1, 0, 1, 0, db.sound[npc_id].last_snd[snd.into_id]+1)
-			tracy.ZoneEnd()
-			db.sound[npc_id].last_snd[snd.into_id] = db.sound[npc_id].last_snd[snd.into_id] + 1
-			--printf("*SND* play seq [%s] for [%s]", db.sound[npc_id].last_snd[snd.into_id], npc:name())
-			return
-		end		
-		if snd.rnd_max ~= nil and
-			snd.rnd_max > 0
-		then
-			-- играем рандомные
-			local s = 0
-			if snd.rnd_max == 1 then
-				s = 0
+	if snd == nil then
+		return false, "empty_theme", nil
+	end
+	if snd.min_snd == nil then
+		log_failure("~", "empty_theme", snd)
+		return false, "empty_theme", { theme = snd.theme }
+	end
+	local npc_id = npc:id()
+	local group_table = xr_sound.group_idle[get_key(npc)]
+	group_table.idle = mrandom(snd.min_snd, snd.max_snd)*1000
+	if group_table.last_snd == nil then
+		group_table.last_snd = {}
+	end
+	-- необходимо ли нам играть into или rnd звуки
+	if snd.into_max ~= nil and
+		snd.into_max > 0
+	then
+		local next_idx = db.sound[npc_id].last_snd[snd.into_id]
+		if next_idx == snd.into_max - 1 then
+			if snd.into_cycled == true then
+				db.sound[npc_id].last_snd[snd.into_id] = nil
+				next_idx = nil
 			else
-				-- ≈сли прошлый раз проигрывалс€ такой же набор тем
-				-- то учитывать последний звук дл€ группы.
---				if db.sound[npc_id].last_snd[snd.rnd_id] ~= nil then
-				if group_table.last_snd[snd.rnd_id] ~= nil then
-					s = mrandom(0, snd.rnd_max-2)
-					if s >= group_table.last_snd[snd.rnd_id] then s = s + 1 end
-				else
-					s = mrandom(0, snd.rnd_max-1)					
-				end	
-			end			
+				return false, "into_exhausted", { theme = snd.theme, into_id = snd.into_id, into_max = snd.into_max }
+			end
+		end
 
-			if timeout == nil then
-				timeout = 0
-			end							
-			--printf("*SND* play rnd [%s] for [%s]", s, npc:name())
-			process_tutor_on_sound(snd.theme)
-			tracy.ZoneBeginN("sound.npc_play")
-			npc:play_sound(snd.rnd_id, timeout+1, timeout, 1, 0, s)
-			tracy.ZoneEnd()
-			--db.sound[npc_id].last_snd[snd.rnd_id] = s
-			group_table.last_snd[snd.rnd_id] = s
-		end		
-	end			
+		-- играем входные
+		if next_idx == nil then next_idx = -1 end
+		if stop_before_play then
+			stop_play_sound(npc)
+		end
+
+		process_tutor_on_sound(snd.theme)
+		tracy.ZoneBeginN("sound.npc_play")
+		npc:play_sound(snd.into_id, 1, 0, 1, 0, next_idx + 1)
+		tracy.ZoneEnd()
+		db.sound[npc_id].last_snd[snd.into_id] = next_idx + 1
+		return true, nil, { theme = snd.theme, into_id = snd.into_id, index = next_idx + 1, into_max = snd.into_max }
+	end
+	if snd.rnd_max ~= nil and
+		snd.rnd_max > 0
+	then
+		-- играем рандомные
+		local s = 0
+		if snd.rnd_max == 1 then
+			s = 0
+		else
+			-- ≈сли прошлый раз проигрывалс€ такой же набор тем
+			-- то учитывать последний звук дл€ группы.
+			if group_table.last_snd[snd.rnd_id] ~= nil then
+				s = mrandom(0, snd.rnd_max-2)
+				if s >= group_table.last_snd[snd.rnd_id] then s = s + 1 end
+			else
+				s = mrandom(0, snd.rnd_max-1)
+			end
+		end
+
+		if timeout == nil then
+			timeout = 0
+		end
+		if stop_before_play then
+			stop_play_sound(npc)
+		end
+		process_tutor_on_sound(snd.theme)
+		tracy.ZoneBeginN("sound.npc_play")
+		npc:play_sound(snd.rnd_id, timeout+1, timeout, 1, 0, s)
+		tracy.ZoneEnd()
+		group_table.last_snd[snd.rnd_id] = s
+		return true, nil, { theme = snd.theme, rnd_id = snd.rnd_id, index = s, rnd_max = snd.rnd_max, timeout = timeout }
+	end
+	log_failure("~", "no_audio_entries", snd)
+	return false, "no_audio_entries", { theme = snd.theme }
 end
 
 function get_last_IDS(npc, theme)
@@ -389,7 +451,7 @@ function get_sound_object(theme, t_type, stereo)
 		end		
 	end
 
-	printf("SOUND_OBJECT: selected id [%s] for theme [%s], type [%s], size [%s]", tostr(play_id), tostr(theme), tostr(type), table_size)
+	printf("SOUND_OBJECT: selected id [%s] for theme [%s], type [%s], size [%s]", tostr(play_id), tostr(theme), tostr(t_type), table_size)
 
 	if play_id == -1 then
 		return
@@ -438,6 +500,12 @@ function stop_all_sound_object()
 		end
 	end
 end
-function clear_all_sound_object()
+function clear_theme_sound_objects()
 	sound_object_by_theme = {}
+end
+
+function clear_all_sound_object()
+	-- Backward-compatible alias. sound_object_by_path intentionally lives for
+	-- the Lua session: CScriptSound wrappers may still be referenced elsewhere.
+	clear_theme_sound_objects()
 end

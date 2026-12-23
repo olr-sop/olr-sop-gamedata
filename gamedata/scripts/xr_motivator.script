@@ -193,7 +193,10 @@ function motivator_binder:net_destroy()
 
 	db.del_obj(self.object)
 
-	db.storage[self.object:id()] = nil
+	local obj_id = self.object:id()
+	db.storage[obj_id] = nil
+	xr_sound.release_npc(obj_id)
+	sound_theme.forget_npc(obj_id)
 
 	self:clear_callbacks()
 	self.object:set_callback(callback.use_object, nil)
@@ -854,7 +857,7 @@ function motivator_binder:update_hear()
 	if obj:active_sound_count() > 0 then
 		return
 	end
-	xr_sound.set_sound_play(obj, theme)
+	xr_sound.set_sound_play(obj, theme, nil, "xr_motivator.update_hear")
 	self.hear_voice_until = now + mrandom(cooldown_min, cooldown_max)
 end
 

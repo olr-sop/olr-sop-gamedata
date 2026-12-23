@@ -9,6 +9,7 @@ snd_ini = ini_file("misc\\script_sound.ltx")
 
 theme = {}
 ph_snd_themes = {}
+local loaded_by_npc = {}
 
 ph_snd_themes["humor"] = {  "characters_voice\\scenario\\escape\\megaphone\\commander_megaphone_1",
 							"characters_voice\\scenario\\escape\\megaphone\\commander_megaphone_2",
@@ -610,24 +611,54 @@ function check_prefix(s)
 	return flag, string.sub(s, 3)
 end
 
-local snd_warned = {}
+local sound_log_counts = {}
 
-local function snd_warn_missing(theme_name, section, path, prefix)
+function log_event(level, reason, fields, dedup_key)
+	fields = fields or {}
+	local key = tostring(level) .. "|" .. tostring(reason) .. "|" .. tostring(dedup_key or (
+		tostring(fields.npc_id or "") .. "|" .. tostring(fields.theme or "") .. "|" ..
+		tostring(fields.section or "") .. "|" .. tostring(fields.path or fields.voice_prefix or "")))
+	local count = sound_log_counts[key]
+	if count == nil then
+		count = 0
+	end
+	count = count + 1
+	sound_log_counts[key] = count
+	if count > 1 then
+		return false
+	end
+	local order = {
+		"caller", "npc_id", "npc", "profile", "community", "sound_prefix",
+		"theme", "section", "path", "voice_prefix", "rnd_max", "into_max",
+		"index", "active_sound_count", "timeout", "key"
+	}
+	local parts = { tostring(level) .. " [SOUND] " .. tostring(reason) }
+	for _, k in ipairs(order) do
+		local v = fields[k]
+		if v ~= nil then
+			parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
+		end
+	end
+	log1(table.concat(parts, " "))
+	return true
+end
+
+local function snd_warn_missing(obj, theme_name, section, path, prefix, reason)
 	if path ~= nil and string.sub(path, -4) == "nil_" then return end
-	local key
-	if section == nil then
-		key = tostring(theme_name).."|not_in_ltx"
-	else
-		key = tostring(theme_name).."|"..tostring(section).."|"..tostring(path).."|"..tostring(prefix)
-	end
-	if snd_warned[key] then return end
-	snd_warned[key] = true
-	if section == nil then
-		log1(string.format("![xr_sound] theme '%s' not found in script_sound.ltx", tostring(theme_name)))
-	else
-		log1(string.format("![xr_sound] theme '%s' found in script_sound.ltx, but sound files are missing (section [%s], path '%s', voice '%s')",
-			tostring(theme_name), tostring(section), tostring(path), tostring(prefix)))
-	end
+	local fields = {
+		npc_id = obj and obj:id() or nil,
+		npc = obj and obj:name() or nil,
+		profile = obj and obj:profile_name() or nil,
+		community = obj and obj:character_community() or nil,
+		sound_prefix = obj and obj:sound_prefix() or nil,
+		theme = theme_name,
+		section = section,
+		path = path,
+		voice_prefix = prefix,
+		caller = "sound_theme.load_sound_from_ltx",
+	}
+	local dedup = tostring(theme_name) .. "|" .. tostring(section) .. "|" .. tostring(path) .. "|" .. tostring(prefix)
+	log_event("~", reason or (section == nil and "section_missing" or "files_missing"), fields, dedup)
 end
 
 -- [OLR] Ленивая загрузка тем звуков: тема читается из LTX при первом реальном
@@ -645,7 +676,7 @@ end
 local function load_sound_from_ltx(obj, name, tbl)
 	tbl.max_ids[obj:id()] = {}
 	if not (snd_ini:section_exist(name.."_rnd") or snd_ini:section_exist(name.."_seq") or snd_ini:section_exist(name.."_single")) then
-		snd_warn_missing(name, nil, nil, nil)
+		snd_warn_missing(obj, name, nil, nil, nil, "section_missing")
 	end
 	if snd_ini:section_exist(name.."_rnd") then
 		tracy.ZoneBeginN("sound.theme_select")
@@ -667,7 +698,7 @@ local function load_sound_from_ltx(obj, name, tbl)
 			tracy.ZoneEnd()
 			tbl.max_ids[obj:id()].rnd_max = cnt
 			if cnt == nil or cnt == 0 then
-				snd_warn_missing(name, name.."_rnd", path, use_prefix)
+				snd_warn_missing(obj, name, name.."_rnd", path, use_prefix, "files_missing")
 			end
 
 			if flag == "0" then
@@ -675,7 +706,8 @@ local function load_sound_from_ltx(obj, name, tbl)
 			end
 		end
 	end
-	if snd_ini:section_exist(name.."_seq") then
+	local has_seq = snd_ini:section_exist(name.."_seq")
+	if has_seq then
 		tracy.ZoneBeginN("sound.theme_select")
 		tracy.ZoneText(name .. "_seq " .. obj:name())
 		local s = select_sound_from_ltx(obj, name.."_seq", snd_ini)
@@ -696,7 +728,7 @@ local function load_sound_from_ltx(obj, name, tbl)
 			tbl.max_ids[obj:id()].into_max = cnt
 			tbl.max_ids[obj:id()].into_cycled = true
 			if cnt == nil or cnt == 0 then
-				snd_warn_missing(name, name.."_seq", path, use_prefix)
+				snd_warn_missing(obj, name, name.."_seq", path, use_prefix, "files_missing")
 			end
 
 			if flag == "0" then
@@ -705,31 +737,41 @@ local function load_sound_from_ltx(obj, name, tbl)
 		end
 	end
 	if snd_ini:section_exist(name.."_single") then
-		tracy.ZoneBeginN("sound.theme_select")
-		tracy.ZoneText(name .. "_single " .. obj:name())
-		local s = select_sound_from_ltx(obj, name.."_single", snd_ini)
-		tracy.ZoneEnd()
-		if s then
-			local flag, path = check_prefix(s)
-			if flag == "0" then
-				character_prefix = obj:sound_prefix()
-				obj:sound_prefix(default_prefix)
-			end
-
-			--printf("NPC[%s] flag[%s] prefix[%s] path[%s]", obj:name(), flag, obj:sound_prefix(), path)
-			local use_prefix = obj:sound_prefix()
-			tracy.ZoneBeginN("sound.theme_add")
-			tracy.ZoneText(name .. "_single " .. tostring(path) .. " " .. tostring(use_prefix))
-			local cnt = obj:add_sound(path, nstl, snd_type.talk, 2, 1, tbl.into_id)
+		if has_seq then
+			log_event("~", "seq_single_conflict", {
+				caller = "sound_theme.load_sound_from_ltx",
+				npc_id = obj:id(),
+				npc = obj:name(),
+				theme = name,
+				section = name.."_single",
+			}, tostring(name).."|seq_single_conflict")
+		else
+			tracy.ZoneBeginN("sound.theme_select")
+			tracy.ZoneText(name .. "_single " .. obj:name())
+			local s = select_sound_from_ltx(obj, name.."_single", snd_ini)
 			tracy.ZoneEnd()
-			tbl.max_ids[obj:id()].into_max = cnt
-			tbl.max_ids[obj:id()].into_cycled = false
-			if cnt == nil or cnt == 0 then
-				snd_warn_missing(name, name.."_single", path, use_prefix)
-			end
+			if s then
+				local flag, path = check_prefix(s)
+				if flag == "0" then
+					character_prefix = obj:sound_prefix()
+					obj:sound_prefix(default_prefix)
+				end
 
-			if flag == "0" then
-				obj:sound_prefix(character_prefix)
+				--printf("NPC[%s] flag[%s] prefix[%s] path[%s]", obj:name(), flag, obj:sound_prefix(), path)
+				local use_prefix = obj:sound_prefix()
+				tracy.ZoneBeginN("sound.theme_add")
+				tracy.ZoneText(name .. "_single " .. tostring(path) .. " " .. tostring(use_prefix))
+				local cnt = obj:add_sound(path, nstl, snd_type.talk, 2, 1, tbl.into_id)
+				tracy.ZoneEnd()
+				tbl.max_ids[obj:id()].into_max = cnt
+				tbl.max_ids[obj:id()].into_cycled = false
+				if cnt == nil or cnt == 0 then
+					snd_warn_missing(obj, name, name.."_single", path, use_prefix, "files_missing")
+				end
+
+				if flag == "0" then
+					obj:sound_prefix(character_prefix)
+				end
 			end
 		end
 	end
@@ -744,22 +786,54 @@ function ensure_theme(npc, name)
 		tracy.ZoneEnd()
 		return
 	end
+	local npc_id = npc:id()
+	local loaded = loaded_by_npc[npc_id]
 	if v.types == nil then
-		if v.max_ids ~= nil and v.max_ids[npc:id()] == nil then
-			local t0 = time_global()
-			load_sound_from_ltx(npc, name, v)
-			dbg("lazy load theme '%s' for '%s': %d ms", name, npc:name(), time_global() - t0)
+		if v.max_ids ~= nil then
+			if v.max_ids[npc_id] == nil then
+				local t0 = time_global()
+				load_sound_from_ltx(npc, name, v)
+				dbg("lazy load theme '%s' for '%s': %d ms", name, npc:name(), time_global() - t0)
+			end
+			if loaded == nil then
+				loaded = {}
+				loaded_by_npc[npc_id] = loaded
+			end
+			loaded[name] = v
 		end
 	else
 		for k, tt in pairs(v.types) do
-			if tt.max_ids ~= nil and tt.max_ids[npc:id()] == nil then
-				local t0 = time_global()
-				load_sound_from_ltx(npc, k, tt)
-				dbg("lazy load theme '%s' for '%s': %d ms", k, npc:name(), time_global() - t0)
+			if tt.max_ids ~= nil then
+				if tt.max_ids[npc_id] == nil then
+					local t0 = time_global()
+					load_sound_from_ltx(npc, k, tt)
+					dbg("lazy load theme '%s' for '%s': %d ms", k, npc:name(), time_global() - t0)
+				end
+				if loaded == nil then
+					loaded = {}
+					loaded_by_npc[npc_id] = loaded
+				end
+				loaded[k] = tt
 			end
 		end
 	end
 	tracy.ZoneEnd()
+end
+
+function forget_npc(npc_or_id)
+	local id = type(npc_or_id) == "number" and npc_or_id or (npc_or_id and npc_or_id:id())
+	if id == nil then
+		return
+	end
+	local loaded = loaded_by_npc[id]
+	if loaded ~= nil then
+		for _, rec in pairs(loaded) do
+			if rec ~= nil and rec.max_ids ~= nil then
+				rec.max_ids[id] = nil
+			end
+		end
+		loaded_by_npc[id] = nil
+	end
 end
 
 function load_sound(obj)

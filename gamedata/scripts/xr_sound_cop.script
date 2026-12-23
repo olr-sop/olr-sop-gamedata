@@ -4,7 +4,14 @@ function get_sound_path(key)
 	if snd_ini:section_exist(key) then
 		return snd_ini:r_string(key, "path")
 	end
-	--log1("![xr_sound_cop] get_sound_path: key [" .. key .. "] not found in script_sound.ltx")
+	if sound_theme and sound_theme.log_event then
+		sound_theme.log_event("~", "cop_path_missing", {
+			caller = "xr_sound_cop.get_sound_path",
+			key = key,
+		}, tostring(key))
+	else
+		log1("~ [SOUND] cop_path_missing key=" .. tostring(key))
+	end
 	return nil
 end
 

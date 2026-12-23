@@ -276,15 +276,21 @@ end
 
 -- Реплики при обыске трупа (как в старом watcher_act).
 local function reaction_sound(npc, gi)
-	if gi == nil or not gi:is_stalker() then return end
-	local relation = npc:relation(gi)
+	if gi == nil then return end
 	local theme
-	if relation == game_object.enemy then
-		theme = "reac_cenemy"
-	elseif relation == game_object.friend then
-		theme = "reac_cfriend"
+	if IsMonster(gi) then
+		theme = "reac_cmonstr"
+	elseif gi:is_stalker() then
+		local relation = npc:relation(gi)
+		if relation == game_object.enemy then
+			theme = "reac_cenemy"
+		elseif relation == game_object.friend then
+			theme = "reac_cfriend"
+		else
+			theme = "reac_cneutral"
+		end
 	else
-		theme = "reac_cneutral"
+		return
 	end
 	if npc:active_sound_count() > 0 then return end
 	xr_sound.set_sound_play(npc, theme)

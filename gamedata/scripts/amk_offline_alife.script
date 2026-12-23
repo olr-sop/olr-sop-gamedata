@@ -23,6 +23,10 @@ local npc_tables_ready = false
 local trade_flag = false
 local trade_counter = 0
 local initialized = false
+-- Staging-таблицы текущего скана и активный оффлайн-пасс.
+local scan_off_npcs = nil
+local scan_items = nil
+local offline_pass = nil
 local announced_trade = {}
 
 simulation_document = {
@@ -144,11 +148,12 @@ function init()
 end
 
 function update()
-	if (bFlag == false and iTime ~= -1) then
+	-- Не начинать пересборку таблиц, пока их читает активный пасс/торговля.
+	if (bFlag == false and iTime ~= -1 and offline_pass == nil and trade_flag == false) then
 		if (get_game_minutes() - iTime > iFreq) then
 			bFlag = true
-			off_npcs = {}
-			items = {}
+			scan_off_npcs = {}
+			scan_items = {}
 			npc_tables_ready = false
 			iCounter = 1
 		end
@@ -165,6 +170,10 @@ function update()
 			bFlag = false
 			iTime = get_game_minutes()
 			iCounter = 1
+			if scan_off_npcs then off_npcs = scan_off_npcs end
+			if scan_items then items = scan_items end
+			scan_off_npcs = nil
+			scan_items = nil
 			npc_tables_ready = true
 		end
 	end
@@ -186,6 +195,12 @@ function update()
 end
 function add_fresh_meat(obj)
 	local sim = alife()
+	-- Во время скана пишем в staging-таблицы, чтобы читатели видели предыдущее
+	-- полное поколение off_npcs/items, а не полупустые глобальные таблицы.
+	local target_off_npcs = scan_off_npcs or off_npcs
+	local target_items = scan_items or items
+	local off_npcs = target_off_npcs
+	local items = target_items
 	-- OLR: slow death of offline wounded stalkers (not protected, not online)
 	if obj and IsStalker(obj) and obj.alive and obj:alive() and not obj.online
 	   and obj.health and obj:health() > 0 and obj:health() <= health_wound
@@ -433,6 +448,8 @@ function update_npc_tables()
 	if not alife() then
 		return
 	end
+	scan_off_npcs = {}
+	scan_items = {}
 	off_npcs = {}
 	items = {}
 	npc_tables_ready = false
@@ -465,7 +482,6 @@ local function pass_obj(id)
 	return o or nil
 end
 
-local offline_pass = nil
 local OFFLINE_BATCH = 10
 local OFFLINE_BUDGET_MS = 2
 
@@ -474,8 +490,15 @@ local function stop_offline_pass()
 	pass_objs = nil
 end
 
+local function cancel_offline_batch_timer()
+	if olr_timers and olr_timers.del_game_timer then
+		olr_timers.del_game_timer("amk_offline_batch")
+	end
+end
+
 function reset_offline_pass()
 	stop_offline_pass()
+	cancel_offline_batch_timer()
 end
 
 local function dispatch_offline_event(victim, vdata)
@@ -552,8 +575,16 @@ local function process_offline_batch(limit)
 	end
 end
 
+local function run_offline_batch()
+	local ok, err = pcall(process_offline_batch, OFFLINE_BATCH)
+	if not ok then
+		log1("! [ERROR][amk_offline_alife] offline batch failed: " .. tostring(err))
+		stop_offline_pass()
+	end
+end
+
 function continue_offline()
-	process_offline_batch(OFFLINE_BATCH)
+	run_offline_batch()
 end
 
 function offline_alife(lvl)
@@ -619,8 +650,9 @@ function offline_alife(lvl)
 		pool[j] = tmp
 	end
 
+	cancel_offline_batch_timer()
 	offline_pass = {level = lname, stl = stl, pool = pool, take = take, index = 1}
-	process_offline_batch(OFFLINE_BATCH)
+	run_offline_batch()
 end
 
 function collect_info(victim, map)

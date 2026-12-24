@@ -53,6 +53,28 @@ local function trade_announce_key(item)
 	return tostring(item.id) .. ":" .. tostring(item:name())
 end
 
+-- Запрещённые для НПС в оффлайне секции/имена: общие списки OLR.
+-- bad_items_offline из старой версии уже целиком входит в olr.bad_items.
+-- Документы из whitelist simulation_document подбираются, даже если их секция
+-- есть в olr.bad_items (whitelist документов имеет приоритет для оффлайна).
+local function is_bad_item_offline(item)
+	if not item then
+		return true
+	end
+	local section = item:section_name()
+	local name = item:name()
+	if olr.bad_items_names and olr.bad_items_names[name] == true then
+		return true
+	end
+	if olr.bad_items and olr.bad_items[section] == true then
+		if simulation_document and simulation_document[section] == true then
+			return false
+		end
+		return true
+	end
+	return false
+end
+
 -- Секции документов, которые оффлайн-НПС могут найти и подобрать.
 -- jornal_5 и jornal_6 в OLR отключены (оставлены закомментированными).
 simulation_document = {
@@ -801,7 +823,7 @@ function collect_info(victim, map)
 						if vdata.fire_power < fp then
 							vdata.fire_power = fp
 						end
-					elseif www:can_switch_online() and victim.position:distance_to(www.position) < look_radius and sobj_is_far(www, to_actor) then
+					elseif not is_bad_item_offline(www) and www:can_switch_online() and victim.position:distance_to(www.position) < look_radius and sobj_is_far(www, to_actor) then
 						if www.parent_id == nil or www.parent_id == 65535 or (pass_obj(www.parent_id) and pass_obj(www.parent_id):section_name() == "inventory_box") then
 							table.insert(vdata.weapons.seen, {id = www.id, name = www:name()})
 						end
@@ -887,7 +909,7 @@ function collect_info(victim, map)
 			for a = 1, #(off_npcs[map].artefacts) do
 				if off_npcs[map].artefacts[a] then
 					local artefact = pass_obj(off_npcs[map].artefacts[a].id)
-					if (artefact and artefact.can_switch_online and artefact:can_switch_online() and artefact:name() == off_npcs[map].artefacts[a].name and victim.position:distance_to(artefact.position) < look_radius_arts and sobj_is_far(artefact, to_actor)) then
+					if (artefact and not is_bad_item_offline(artefact) and artefact.can_switch_online and artefact:can_switch_online() and artefact:name() == off_npcs[map].artefacts[a].name and victim.position:distance_to(artefact.position) < look_radius_arts and sobj_is_far(artefact, to_actor)) then
 						if artefact.parent_id == nil or artefact.parent_id == 65535 or (pass_obj(artefact.parent_id) and (pass_obj(artefact.parent_id):section_name() == "inventory_box" or (pass_obj(artefact.parent_id):clsid() > 172 and pass_obj(artefact.parent_id):clsid() < 180))) then
 							table.insert(vdata.artefacts, {id = artefact.id, name = artefact:name()})
 							--log1("составляем список артов в зоне	видимости "..artefact:name().." ")
@@ -906,7 +928,7 @@ function collect_info(victim, map)
 			for a = 1, #(off_npcs[map].documents) do
 				if off_npcs[map].documents[a] then
 					local document = pass_obj(off_npcs[map].documents[a].id)
-					if (document and document.can_switch_online and document:can_switch_online() and document:name() == off_npcs[map].documents[a].name and victim.position:distance_to(document.position) < look_radius_document and sobj_is_far(document, to_actor)) then
+					if (document and not is_bad_item_offline(document) and document.can_switch_online and document:can_switch_online() and document:name() == off_npcs[map].documents[a].name and victim.position:distance_to(document.position) < look_radius_document and sobj_is_far(document, to_actor)) then
 						if document.parent_id == nil or document.parent_id == 65535 or (pass_obj(document.parent_id) and (pass_obj(document.parent_id):section_name() == "inventory_box" or (pass_obj(document.parent_id):clsid() > 172 and pass_obj(document.parent_id):clsid() < 180))) then
 							table.insert(vdata.documents, {id = document.id, name = document:name()})
 							--log1("составляем список document в зоне  видимости "..document:name().." для НПС - "..victim:name().." ")
@@ -1908,7 +1930,7 @@ function on_weapons_found(victim, vdata)
 		v_obj = vdata.weapons.seen[i]
 		if (v_obj) then
 			local object = alife():object(v_obj.id)
-			if (object and object:name() == v_obj.name) then
+			if (object and object:name() == v_obj.name and not is_bad_item_offline(object)) then
 				local rndrankitem = math.random(10, 30)
 				victim:set_rank(victim:rank() + rndrankitem)
 				news_main.on_find_weapon(victim, object)
@@ -2065,6 +2087,9 @@ end
 function pick_item_box(npc, obj)
 	local sim = alife()
 	if npc and obj then
+		if is_bad_item_offline(obj) then
+			return
+		end
 		if (obj.parent_id and items[obj.parent_id] and #items[obj.parent_id] > 0) then
 			-- Проходим по таблице в обратном порядке, чтобы удаление не влияло на индексы
 			for z = #items[obj.parent_id], 1, -1 do
@@ -2088,16 +2113,9 @@ function pick_item_box(npc, obj)
 	return
 end
 
-local bad_items_offline = {
-	["agro_case_01"] = true,
-	["agro_case_02"] = true,
-	["esc_dead_bochonok"] = true,
-	["af_toadeye_garbage"] = true
-}
-
 function pick_item(npc, obj)
 	if (npc and obj and db.actor and obj.id ~= db.actor:id()) then
-		if obj and bad_items_offline[obj:section_name()] and bad_items_offline[obj:section_name()] == true then
+		if obj and is_bad_item_offline(obj) then
 			return
 		end
 		if IsStalker(npc) and npc:community() == "military" and (npc.level_name == "l01_escape" or npc.level_name == "l02_garbage") then
@@ -2285,7 +2303,7 @@ function process_trade(npc)
 		for ok, ov in pairs_(items[npc.id]) do
 			obj = alife():object(ov.id)
 			if obj and obj:name() == ov.name then
-				if always_keep_item[obj:section_name()] or sell_table[obj:section_name()] == nil then
+				if always_keep_item[obj:section_name()] or sell_table[obj:section_name()] == nil or is_bad_item_offline(obj) then
 					-- Это нам не надо.
 					--printf("Process_trade: "..npc:name().." ["..m_comm.."] filtered "..obj:section_name().." ["..obj:name().."]")
 					--log1("Process_trade: "..npc:name().." ["..m_comm.."] filtered "..obj:section_name().." ["..obj:name().."]")
@@ -2609,7 +2627,9 @@ function now_trade_ofl_bar(obj)
 			for idx = #(list), 1, -1 do
 				local itm = sim:object(list[idx].id)
 				if itm and itm:name() == list[idx].name and itm.parent_id == obj.id then
-					if isArtefact(itm) or isWeapon(itm) then
+					if is_bad_item_offline(itm) then
+						-- Защищённый предмет не продаём и не трогаем.
+					elseif isArtefact(itm) or isWeapon(itm) then
 						if jan_profesor then
 							sim:create(itm:section_name(), jan_profesor.position, jan_profesor.m_level_vertex_id, jan_profesor.m_game_vertex_id, jan_profesor.id)
 						end
@@ -2833,6 +2853,9 @@ end
 function is_valuable(item)
 	local result = false
 	if item and not (IsMonster(item) or IsStalker(item)) then
+		if is_bad_item_offline(item) then
+			return false
+		end
 		-- Уники не подбираем (пока?)
 		if always_keep_item[item:section_name()] or sell_table[item:section_name()] == nil then
 			return false

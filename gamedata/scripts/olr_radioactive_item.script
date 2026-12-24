@@ -1,0 +1,89 @@
+-- Radioactive item detection on pickup.
+-- Marks items only when a working detector is equipped on the belt.
+
+local DETECTOR_PRIORITY = {
+    detector_simple = 1,
+    detector_advances = 2,
+    detector_elite = 3,
+}
+
+local DETECTOR_SOUNDS = {
+    detector_simple = xr_sound.get_safe_sound_object([[device\detectors\da-2_noise1_loop]]),
+    detector_advances = xr_sound.get_safe_sound_object([[device\detectors\uda-14a_noise_loop]]),
+    detector_elite = xr_sound.get_safe_sound_object([[device\detectors\geiger_noise_loop]]),
+}
+
+local function is_radioactive_item(obj)
+    if not obj or not xvars then
+        return false
+    end
+
+    local section = obj:section()
+    local id_str = tostring(obj:id())
+    local e_food = xvars.foods and xvars.foods[id_str]
+    local e_wpn = xvars.weapons and xvars.weapons[id_str]
+
+    if e_food and e_food.sec == section and e_food.rad then
+        return true
+    end
+    if e_wpn and e_wpn.sec == section and e_wpn.rad then
+        return true
+    end
+    if ini_sys:line_exist(section, "radiation_restore_speed") and ini_sys:r_float(section, "radiation_restore_speed") > 0 then
+        return true
+    end
+
+    return false
+end
+
+local function get_working_belt_detector_section()
+    local best_section = nil
+    local best_priority = 0
+
+    for i = 0, db.actor:belt_count() - 1 do
+        local item = db.actor:item_on_belt(i)
+        if item and item:condition() > 0.01 then
+            local section = item:section()
+            local priority = DETECTOR_PRIORITY[section]
+            if priority and priority > best_priority then
+                best_section = section
+                best_priority = priority
+            end
+        end
+    end
+
+    return best_section
+end
+
+function on_take(obj)
+    if not obj then
+        return
+    end
+
+    -- Already marked items must not trigger sound/mark again.
+    if obj:is_radioactive_flag() then
+        return
+    end
+
+    if not is_radioactive_item(obj) then
+        return
+    end
+
+    local detector_section = get_working_belt_detector_section()
+    if not detector_section then
+        return
+    end
+
+    obj:set_rad_mark("ui_icons_equipment_radiation_big")
+    obj:set_radioactive_flag(true)
+
+    local snd = DETECTOR_SOUNDS[detector_section]
+    if snd and not snd:playing() then
+        snd:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0)
+    end
+
+    if not has_alife_info("radiation_inv_act_cliked") then
+        olr.info("radiation_inv_act_cliked")
+        news_manager.send_tip(db.actor, game.translate_string("st_olr_items_inv_click_radioactive_thing_1").." "..obj:get_name().." "..game.translate_string("st_olr_items_inv_click_radioactive_thing_2"), nil, "hero", 59000)
+    end
+end

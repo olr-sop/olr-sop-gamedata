@@ -24,6 +24,8 @@ local npc_tables_ready = false
 local trade_flag = false
 local trade_counter = 0
 local initialized = false
+-- true, если текущий полный скан запущен плановым таймером, а не загрузкой/сменой уровня
+local scan_is_periodic = false
 -- Staging-таблицы текущего скана и активный оффлайн-пасс.
 local scan_off_npcs = nil
 local scan_items = nil
@@ -199,7 +201,8 @@ local function prepare_table_scan()
 		xvars.offline_wound_last_drain = now
 		wound_drain_this_scan = false
 	elseif now - last >= iFreq then
-		xvars.offline_wound_last_drain = now
+		-- Отметку о списании обновим только после успешного завершения скана,
+		-- чтобы прерванный сменой уровня скан не «съел» цикл списания.
 		wound_drain_this_scan = true
 	else
 		wound_drain_this_scan = false
@@ -209,7 +212,9 @@ end
 function init()
 	if (initialized == false) then
 		this.build_tables()
-		iTime = (get_game_minutes() - iFreq) + 3
+		-- Первый плановый перескан — через iFreq игровых минут после загрузки.
+		-- Принудительный скан из update_npc_tables() этот таймер не сбрасывает.
+		iTime = get_game_minutes()
 		initialized = true
 	--log1("Updating offline-ALife initialized")
 	end
@@ -221,6 +226,7 @@ function update()
 	if (bFlag == false and iTime ~= -1 and offline_pass == nil and trade_flag == false) then
 		if (get_game_minutes() - iTime > iFreq) then
 			prepare_table_scan()
+			scan_is_periodic = true
 			bFlag = true
 			scan_off_npcs = {}
 			scan_items = {}
@@ -241,13 +247,21 @@ function update()
 		iCounter = last + 1
 		if iCounter > 65534 then
 			bFlag = false
-			iTime = get_game_minutes()
+			-- Таймер планового перескана сдвигаем только после планового прохода:
+			-- принудительные сканы после загрузки/смены уровня его не сбрасывают.
+			if scan_is_periodic then
+				iTime = get_game_minutes()
+			end
+			scan_is_periodic = false
 			iCounter = 1
 			if scan_off_npcs then off_npcs = scan_off_npcs end
 			if scan_items then items = scan_items end
 			scan_off_npcs = nil
 			scan_items = nil
 			npc_tables_ready = true
+			if wound_drain_this_scan and xvars then
+				xvars.offline_wound_last_drain = get_game_minutes()
+			end
 			wound_drain_this_scan = false
 			-- После любой полной пересборки таблиц (загрузка, смена уровня,
 			-- плановый скан) запускаем обновление торговли по новым items[].
@@ -507,11 +521,13 @@ end
 -- Полная пересборка таблиц по запросу (новая игра, загрузка сейва, смена уровня).
 -- Здоровье офлайн-раненым здесь не списываем: списание идёт только в плановом
 -- скане по таймеру (update), иначе каждое сохранение/загрузка ускоряли бы смерть.
--- Полная пересборка таблиц по запросу (новая игра, загрузка сейва, смена уровня).
+-- Таймер планового скана (iTime) здесь не сбрасываем, чтобы частые смены уровня
+-- не откладывали его и списание ран навсегда.
 function update_npc_tables()
 	if not alife() then
 		return
 	end
+	scan_is_periodic = false
 	wound_drain_this_scan = false
 	scan_off_npcs = {}
 	scan_items = {}
@@ -522,7 +538,6 @@ function update_npc_tables()
 	trade_counter = 0
 	bFlag = true
 	iCounter = 1
-	iTime = get_game_minutes()
 end
 
 -- Запуск прохода торговли по уже собранным items[].

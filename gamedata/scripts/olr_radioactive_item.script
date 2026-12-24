@@ -74,6 +74,12 @@ local function notify_detected(obj, detector_section)
     end
 end
 
+local function refresh_inventory_ui()
+    if ui and ui.reinit_shown_ui then
+        ui.reinit_shown_ui()
+    end
+end
+
 local function scan_inventory()
     if not db.actor then
         return
@@ -99,6 +105,7 @@ local function scan_inventory()
 
     if first_found then
         notify_detected(first_found, detector_section)
+        refresh_inventory_ui()
     end
 end
 
@@ -129,6 +136,7 @@ function on_take(obj)
 
     mark_item(obj)
     notify_detected(obj, detector_section)
+    refresh_inventory_ui()
 end
 
 function on_detector_belt(obj)

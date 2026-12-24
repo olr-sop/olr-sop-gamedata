@@ -15,7 +15,7 @@ function use(obj)
 	end
 	if section == "med_injector_capsule" then
 		if db.actor:object("med_injector_empty") == nil then
-			news_manager.send_tip(db.actor, game.translate_string("use_2")) -- Переписать
+			news_manager.send_tip(db.actor, "#use_2#") -- Переписать
 			return
 		end
 		olr.del(db.actor:object("med_injector_empty"))
@@ -25,7 +25,7 @@ function use(obj)
 	end
 	if section == "med_injector_empty" then
 		if db.actor:object("med_injector_capsule") == nil then
-			news_manager.send_tip(db.actor, game.translate_string("use_2"))
+			news_manager.send_tip(db.actor, "#use_2#")
 			return
 		end
 		olr.del(db.actor:object("med_injector_capsule"))
@@ -39,16 +39,16 @@ function use(obj)
 		local has_torch = db.actor:item_in_slot(10)
 		if has_torch == nil then
 			sim:create("battery_change_headlamp", db.actor:position(), db.actor:level_vertex_id(), db.actor:game_vertex_id(), db.actor:id())
-			news_manager.send_tip(db.actor, game.translate_string("torch_check_0"), nil, "info", 3000)
+			news_manager.send_tip(db.actor, "#torch_check_0#", nil, "info", 3000)
 		else
 			if has_torch:condition() < 1 then
 				db.actor:item_in_slot(10):get_torch():enable(false)
 				has_torch:set_condition(1)
-				local message = game.translate_string("st_olr_item_efs_charge").." ["..has_torch:get_name().."] - 100%"
+				local message = "#st_olr_item_efs_charge# ["..has_torch:get_name().."] - 100%"
 				news_manager.send_tip(db.actor, message, nil, "info", 3000)				
 			else
 				sim:create("battery_change_headlamp", db.actor:position(), db.actor:level_vertex_id(), db.actor:game_vertex_id(), db.actor:id())
-				local message = game.translate_string("st_olr_item_efs_charge").." ["..has_torch:get_name().."] - 100%"
+				local message = "#st_olr_item_efs_charge# ["..has_torch:get_name().."] - 100%"
 				news_manager.send_tip(db.actor, message, nil, "info", 3000)
 			end
 		end
@@ -59,10 +59,10 @@ function use(obj)
 		local pdaitm = db.actor:object("device_pda")
 		if pdaitm:condition() == 1 then
 			sim:create("battery_change", db.actor:position(), db.actor:level_vertex_id(), db.actor:game_vertex_id(), db.actor:id())
-			local message = game.translate_string("st_olr_item_efs_charge").." ["..pdaitm:get_name().."] - 100%"
+			local message = "#st_olr_item_efs_charge# ["..pdaitm:get_name().."] - 100%"
 			news_manager.send_tip(db.actor, message, nil, "info", 3000)
 		else
-			local message = game.translate_string("st_olr_item_efs_charge").." ["..pdaitm:get_name().."] - 100%"
+			local message = "#st_olr_item_efs_charge# ["..pdaitm:get_name().."] - 100%"
 			news_manager.send_tip(db.actor, message, nil, "info", 3000)
 			nick.enable_senf()
 			olr.show_minimap(true)
@@ -80,12 +80,12 @@ function use(obj)
 	-- Бутыль для воды с агропрома
 	if section == "empty_butilka_arg_zam" then
 		if not xr_conditions.actor_in_zone(nil,nil,{"lvl3_agroprom_space_restrictor_0019"})	 then
-			news_manager.send_tip(db.actor, game.translate_string("use_3"))
+			news_manager.send_tip(db.actor, "#use_3#")
 			sim:create("empty_butilka_arg_zam", db.actor:position(), db.actor:level_vertex_id(), db.actor:game_vertex_id(), db.actor:id())
 			return
 		end
 		olr.give_item("arg_jaba_voda_boloto")
-		news_manager.send_tip(db.actor, game.translate_string("use_4"), nil, "info")
+		news_manager.send_tip(db.actor, "#use_4#", nil, "info")
 		return
 	end
 
@@ -112,7 +112,7 @@ function use(obj)
 			end
 		end
 		if not found then
-			news_manager.send_tip(db.actor, game.translate_string("use_5"))
+			news_manager.send_tip(db.actor, "#use_5#")
 			sim:create("empty_butilka", db.actor:position(), db.actor:level_vertex_id(), db.actor:game_vertex_id(), db.actor:id())
 		end
 		return
@@ -275,7 +275,7 @@ function on_use_raw_meat(itm, eater)
 				if stalker and (get_clsid(stalker)==clsid.script_stalker) and stalker:alive() then
 					if stalker:position():distance_to(db.actor:position()) < 20 and stalker:see(db.actor) and not olr_protected.is_no_offline_alife_obj(stalker:name()) then
 						local seer_name = news_main.get_npc_name(stalker)
-						news_manager.send_tip(db.actor, game.translate_string("st_olr_items_efs_saw_disgusting_meat"), 15, "unknown", 39000, nil, nil, true, seer_name)
+						news_manager.send_tip(db.actor, "#st_olr_items_efs_saw_disgusting_meat#", 15, "unknown", 39000, nil, nil, true, seer_name)
 						db.actor:change_character_reputation(-10)
 						break
 					end

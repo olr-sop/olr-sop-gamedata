@@ -51,96 +51,6 @@ table_spawned = {}
 table_killed_by_actor = {}
 spammers = {}
 
-local fnames={
-"st_news_manager_main_fnames_1",
-"st_news_manager_main_fnames_2",
-"st_news_manager_main_fnames_3",
-"st_news_manager_main_fnames_4",
-"st_news_manager_main_fnames_5",
-"st_news_manager_main_fnames_6",
-"st_news_manager_main_fnames_7",
-"st_news_manager_main_fnames_8",
-"st_news_manager_main_fnames_9",
-"st_news_manager_main_fnames_10",
-"st_news_manager_main_fnames_11",
-"st_news_manager_main_fnames_12",
-"st_news_manager_main_fnames_13",
-"st_news_manager_main_fnames_14",
-"st_news_manager_main_fnames_15",
-"st_news_manager_main_fnames_16",
-"st_news_manager_main_fnames_17",
-"st_news_manager_main_fnames_18",
-"st_news_manager_main_fnames_19",
-"st_news_manager_main_fnames_20",
-"st_news_manager_main_fnames_21",
-"st_news_manager_main_fnames_22",
-"st_news_manager_main_fnames_23",
-"st_news_manager_main_fnames_24",
-"st_news_manager_main_fnames_25",
-"st_news_manager_main_fnames_26",
-"st_news_manager_main_fnames_27",
-"st_news_manager_main_fnames_28",
-"st_news_manager_main_fnames_29",
-"st_news_manager_main_fnames_30",
-"st_news_manager_main_fnames_31"
-}
-
-local snames={
-"st_news_manager_main_snames_1",
-"st_news_manager_main_snames_2",
-"st_news_manager_main_snames_3",
-"st_news_manager_main_snames_4",
-"st_news_manager_main_snames_5",
-"st_news_manager_main_snames_6",
-"st_news_manager_main_snames_7",
-"st_news_manager_main_snames_8",
-"st_news_manager_main_snames_9",
-"st_news_manager_main_snames_10",
-"st_news_manager_main_snames_11",
-"st_news_manager_main_snames_12",
-"st_news_manager_main_snames_13",
-"st_news_manager_main_snames_14",
-"st_news_manager_main_snames_15",
-"st_news_manager_main_snames_16",
-"st_news_manager_main_snames_17",
-"st_news_manager_main_snames_18",
-"st_news_manager_main_snames_19",
-"st_news_manager_main_snames_20",
-"st_news_manager_main_snames_21",
-"st_news_manager_main_snames_22",
-"st_news_manager_main_snames_23",
-"st_news_manager_main_snames_24",
-"st_news_manager_main_snames_25",
-"st_news_manager_main_snames_26",
-"st_news_manager_main_snames_27",
-"st_news_manager_main_snames_28",
-"st_news_manager_main_snames_29",
-"st_news_manager_main_snames_30",
-"st_news_manager_main_snames_31",
-"st_news_manager_main_snames_32",
-"st_news_manager_main_snames_33",
-"st_news_manager_main_snames_34",
-"st_news_manager_main_snames_35",
-"st_news_manager_main_snames_36",
-"st_news_manager_main_snames_37",
-"st_news_manager_main_snames_38",
-"st_news_manager_main_snames_39",
-"st_news_manager_main_snames_40",
-"st_news_manager_main_snames_41",
-"st_news_manager_main_snames_42",
-"st_news_manager_main_snames_43",
-"st_news_manager_main_snames_44",
-"st_news_manager_main_snames_45",
-"st_news_manager_main_snames_46",
-"st_news_manager_main_snames_47",
-"st_news_manager_main_snames_48",
-"st_news_manager_main_snames_49",
-"st_news_manager_main_snames_50",
-"st_news_manager_main_snames_51",
-"st_news_manager_main_snames_52"
-}
-
-
 local tr_cache = {}
 
 local function tr(key)
@@ -153,13 +63,38 @@ local function tr(key)
 	return v
 end
 
-local npc_name_cache = {}
+-- Случайное имя-фамилия из игровых пулов, которыми движок генерирует имена NPC
+-- (system.ltx: stalker_names_<subset>, строки name_<subset>_N / lname_<subset>_N).
+local name_subsets = {"stalker", "stalker", "stalker", "bandit", "science"}
 
-function get_strings()
-	local name = tr(fnames[math.random(#(fnames))])
-	local sname = tr(snames[math.random(#(snames))])
-	return name,sname
+local function get_random_game_author()
+	local subset = name_subsets[math.random(#name_subsets)] or "stalker"
+	local name_cnt = ini_sys:r_u32("stalker_names_"..subset, "name_cnt") or 0
+	local last_name_cnt = ini_sys:r_u32("stalker_names_"..subset, "last_name_cnt") or 0
+	if name_cnt <= 0 or last_name_cnt <= 0 then
+		return ""
+	end
+	local ni = math.random(1, name_cnt) - 1
+	local li = math.random(1, last_name_cnt) - 1
+	local name = game.translate_string("name_"..subset.."_"..ni)
+	local sname = game.translate_string("lname_"..subset.."_"..li)
+	if not name or name == "" or not sname or sname == "" then
+		return ""
+	end
+	return name.." "..sname
 end
+
+local function get_weapon_kill_phrase(weapon)
+	if not weapon then return "" end
+	local weapon_type = get_weapon_type(weapon)
+	if weapon_type < 5 then return tr("st_stalker_death_bullet") end
+	if weapon_type == 6 then return tr("st_stalker_death_knife") end
+	if weapon_type == 8 then return tr("st_stalker_death_burn") end
+	if weapon_type == 7 or weapon_type == 5 then return tr("st_stalker_death_grenade") end
+	return ""
+end
+
+local npc_name_cache = {}
 
 function get_weighted_delay(min_v, max_v, bias)
 	if (max_v <= min_v) then return min_v end
@@ -217,7 +152,6 @@ function init()
 		-- Реально в игре проходит timer_check_freq * 1000 * 60 * time_factor секунд
 		-- Реально проходит х секунд
 
-		local gtime = get_game_minutes()
 		timer_last_showed = get_game_minutes()
 		timer_alife_showed = get_game_minutes() - math.random(timer_alife_freq)
 		timer_daytime_showed = get_game_minutes() - math.random(timer_daytime_freq)
@@ -332,7 +266,6 @@ function on_stalker_death(victim_, killer_)
 		return
 	end
 	local m_killer = ""
-	local m_killer_s = ""
 	local m_victim = ""
 	local m_killer_str = ""
 	local victim
@@ -345,7 +278,7 @@ function on_stalker_death(victim_, killer_)
 	if victim:profile_name() ~= nil and victim:profile_name() == "esc_phantom_bridge" then
 		return
 	end
-	local m_name  = get_npc_name(victim)
+	local m_name = get_npc_name(victim)
 	m_victim = format_death_stalker_corpse(victim)
 	local m_level = get_level_name(get_object_levelname(victim))
 	local vpos = news_main.get_object_position(victim)
@@ -363,37 +296,17 @@ function on_stalker_death(victim_, killer_)
 			m_killer = format_death_by_anomaly(killer)
 			m_killer_str = get_anomaly_name(killer, 1)
 		elseif IsStalker(killer) then
-			local m_o_weapon = get_npc_weapon(killer)
-			local m_s_weapon = ""
-			if (m_o_weapon) then
-				m_s_weapon = get_weapon_type(m_o_weapon)
-				if (m_s_weapon < 5) then m_killer_str = tr("st_stalker_death_bullet") end
-				if (m_s_weapon == 6) then m_killer_str = tr("st_stalker_death_knife") end
-				if (m_s_weapon == 8) then m_killer_str = tr("st_stalker_death_burn") end
-				if (m_s_weapon == 7 or m_s_weapon == 5) then m_killer_str = tr("st_stalker_death_grenade") end
-			end
 			if (IsNpcActor(killer)) then
-				add_killed_by_actor(victim) -- Отметим, что это ГГ постарался.
-			end						
-			m_killer = format_death_by_stalker(killer)
-		elseif IsNpcOther(killer) then
-			local m_o_weapon2 = get_npc_weapon(killer)
-			local m_s_weapon2 = ""
-			if (m_o_weapon2) then
-				m_s_weapon2 = get_weapon_type(m_o_weapon2)
-				if (m_s_weapon2 < 5) then m_killer_str = tr("st_stalker_death_bullet") end
-				if (m_s_weapon2 == 6) then m_killer_str = tr("st_stalker_death_knife") end
-				if (m_s_weapon2 == 8) then m_killer_str = tr("st_stalker_death_burn") end
-				if (m_s_weapon2 == 7 or m_s_weapon2 == 5) then m_killer_str = tr("st_stalker_death_grenade") end
+				add_killed_by_actor(victim)
 			end
+			m_killer_str = get_weapon_kill_phrase(get_npc_weapon(killer))
 			m_killer = format_death_by_stalker(killer)
 		else
 			m_killer_str = tr("st_unknown_death_reason")
 			m_killer = ""
-			--log1("On stalker death - unknown killer. "..killer:name().." clsid="..get_clsid(killer))
 		end
 	end
-	if (m_killer_str==nil or m_killer_str=="") then m_killer_str = tr("st_unknown_death_reason") end
+	if (m_killer_str == nil or m_killer_str == "") then m_killer_str = tr("st_unknown_death_reason") end
 	local m_stringsms = ""
 	local rnd_dead = math.random(1,2)
 	if rnd_dead == 1 then
@@ -401,36 +314,27 @@ function on_stalker_death(victim_, killer_)
 	else
 		m_stringsms = m_name..". "..pos..", "..m_killer_str.."."
 	end
-	do_news(m_stringsms, tr("st_stalker_death"), math.random(timer_stalker_death, timer_stalker_death * 3), 10, "death", nil, 1) 
+	do_news(m_stringsms, tr("st_stalker_death"), math.random(timer_stalker_death, timer_stalker_death * 3), 10, "death", nil, 1)
 
 	if (math.random() < prob) then
-		local name, sname = news_main.get_strings()
-		local s_author = name.." "..sname
 		local m_str = ""
-		local author = nil
+		local author
 		if (math.random() < 0.5) then
 			if (math.random() < 0.5) then
-				m_str = m_victim.." "..m_killer..""
+				m_str = m_victim.." "..m_killer
 			else
-				m_str = m_victim..""
+				m_str = m_victim
 			end
 			author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_seen, 0)
-			if (author) then
-				s_author = get_npc_name(author)
-			else
-				return
-			end
 		else
 			author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_hear_max, dist_hear_min)
-			if (author) then
-				s_author = get_npc_name(author)
-			else
-				return
-			end
+			if not author then return end
 			m_str = format_death_hear_sounds(victim, killer)
 		end
-		if (m_str ~= "") then
-			do_news(m_str, s_author, math.random(timer_corpse*2, timer_corpse *5), 15, "news", author.id)
+		if not author then return end
+		local from = get_npc_name(author)
+		if (m_str ~= "" and from ~= "") then
+			do_news(m_str, from, math.random(timer_corpse*2, timer_corpse * 5), 15, "news", author.id)
 		end
 	end
 end
@@ -444,78 +348,68 @@ function on_npc_death(victim_, killer_)
 	if (victim_ == nil) then
 		return
 	end
-	local m_victim = ""
-	local m_killer = ""
-	local killer
 	local victim
 	if (isGameObject(victim_)) then
 		victim = victim_
 	else
 		victim = get_obj(victim_.id)
 	end
-	m_victim = format_death_npc_corpse(victim)
+	local killer
 	if (killer_) then
 		if (isGameObject(killer_)) then
 			killer = killer_
 		else
 			killer = get_obj(killer_.id)
 		end
-		if (killer) then
-			if IsMonster(killer) then
-				m_killer = format_death_by_monster(killer)
-			elseif IsStalker(killer) then -- Хм, и кто ж его так? Или свои, или ГГ
-				if IsNpcActor(killer) then
-					add_killed_by_actor(victim) -- Отметим, что это ГГ постарался.
-				end			
-				m_killer = format_death_by_stalker(killer)
-			elseif IsNpcOther(killer) then -- Ага. Или бандиты, или вояки, или киллеры... Вобщем, люди.
-				m_killer = format_death_by_stalker(killer)
-			elseif IsAnomaly(killer) then
-				m_killer = format_death_by_anomaly(killer)
-			else
-				m_killer = ""
-				--log1("On npc death - unknown killer. "..killer:name().." clsid="..get_clsid(killer))				
-			end
-		else
-			--log1("Хм. no killer. "..victim:name())
+		if killer and IsStalker(killer) and IsNpcActor(killer) then
+			add_killed_by_actor(victim)
 		end
 	end
-	if (math.random() < prob) then
-		local name, sname = news_main.get_strings()
-		local s_from = "" -- name.." "..sname
-		local m_str = ""
-		local author = nil
-		local aid = nil
-		if (math.random() < 0.5) then
-			if (math.random() < 0.5) then
-				m_str = m_victim.." "..m_killer..""
-			else
-				m_str = m_victim..""
-			end
-			author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_seen, 0)
-			if (author) then
-				s_from = get_npc_name(author)
-				aid = author.id
-			end
+	if (math.random() >= prob) then
+		return
+	end
+	local m_victim = format_death_npc_corpse(victim)
+	local m_killer = ""
+	if (killer) then
+		if IsMonster(killer) then
+			m_killer = format_death_by_monster(killer)
+		elseif IsStalker(killer) then
+			m_killer = format_death_by_stalker(killer)
+		elseif IsAnomaly(killer) then
+			m_killer = format_death_by_anomaly(killer)
 		else
-			if (math.random() < 0.5 and killer and IsNpcStalker(killer) and db.actor and db.actor:id() ~= killer:id()) then
-				m_str = format_template_killer_act(victim)
-				s_from = get_npc_name(killer)
-			else
-				author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_hear_max, dist_hear_min)
-				if (author) then
-					s_from = get_npc_name(author)
-					aid = author.id
-				else
-					return
-				end
-				m_str = format_death_hear_sounds(victim, killer)
-			end
+			m_killer = ""
 		end
-		if (m_str ~= "" and s_from ~= "") then
-			if (_debug == true and author) then amk.add_spot_on_map(author.id, "red_location", s_from..": "..m_str) end
-			do_news(m_str, s_from, math.random(timer_corpse*2, timer_corpse * 5), 15, "news", aid)
+	end
+	local m_str = ""
+	local s_from = ""
+	local aid = nil
+	local author = nil
+	if (math.random() < 0.5) then
+		if (math.random() < 0.5) then
+			m_str = m_victim.." "..m_killer
+		else
+			m_str = m_victim
 		end
+		author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_seen, 0)
+		if not author then return end
+		s_from = get_npc_name(author)
+		aid = author.id
+	else
+		if (math.random() < 0.5 and killer and IsNpcStalker(killer) and db.actor and db.actor:id() ~= killer:id()) then
+			m_str = format_template_killer_act(victim)
+			s_from = get_npc_name(killer)
+		else
+			author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_hear_max, dist_hear_min)
+			if not author then return end
+			s_from = get_npc_name(author)
+			aid = author.id
+			m_str = format_death_hear_sounds(victim, killer)
+		end
+	end
+	if (m_str ~= "" and s_from ~= "") then
+		if (_debug == true and author) then amk.add_spot_on_map(author.id, "red_location", s_from..": "..m_str) end
+		do_news(m_str, s_from, math.random(timer_corpse*2, timer_corpse * 5), 15, "news", aid)
 	end
 end
 
@@ -616,72 +510,105 @@ function get_object_name(obj)
 	return s_name
 end
 
+local weapon_type_by_section = {
+	-- 1 — пистолет
+	["wpn_aps"] = 1,
+	["wpn_beretta"] = 1,
+	["wpn_beretta_m1"] = 1,
+	["wpn_colt1911"] = 1,
+	["wpn_desert_eagle"] = 1,
+	["wpn_fort"] = 1,
+	["wpn_gsh"] = 1,
+	["wpn_hpsa"] = 1,
+	["wpn_pb"] = 1,
+	["wpn_pistol_future"] = 1,
+	["wpn_pm"] = 1,
+	["wpn_pm_m1"] = 1,
+	["wpn_sig220"] = 1,
+	["wpn_usp"] = 1,
+	["wpn_walther"] = 1,
+
+	-- 2 — винтовка
+	["wpn_gauss"] = 2,
+	["wpn_gauss_m1"] = 2,
+	["wpn_svd"] = 2,
+	["wpn_svu"] = 2,
+	["wpn_vintorez"] = 2,
+	["wpn_vintorez_coll"] = 2,
+	["wpn_vintorez_gravi"] = 2,
+	["wpn_vintorez_trader"] = 2,
+
+	-- 3 — автомат
+	["wpn_aek"] = 3,
+	["wpn_ak74"] = 3,
+	["wpn_ak74_m1"] = 3,
+	["wpn_akms"] = 3,
+	["wpn_aks74u"] = 3,
+	["wpn_aks74u_m1"] = 3,
+	["wpn_aks74u_m2"] = 3,
+	["wpn_fn2000"] = 3,
+	["wpn_g36"] = 3,
+	["wpn_groza"] = 3,
+	["wpn_groza_m1"] = 3,
+	["wpn_l85"] = 3,
+	["wpn_l85_m1"] = 3,
+	["wpn_l85_m2"] = 3,
+	["wpn_lr300"] = 3,
+	["wpn_lr300_m1"] = 3,
+	["wpn_mp5"] = 3,
+	["wpn_mp5_m1"] = 3,
+	["wpn_p90"] = 3,
+	["wpn_p90_m1"] = 3,
+	["wpn_pkm"] = 3,
+	["wpn_rpk"] = 3,
+	["wpn_rpk74"] = 3,
+	["wpn_rpk74_m1"] = 3,
+	["wpn_sig550"] = 3,
+	["wpn_tiss"] = 3,
+	["wpn_val"] = 3,
+
+	-- 4 — дробовик
+	["wpn_bm16"] = 4,
+	["wpn_bm16_ds"] = 4,
+	["wpn_shotgra"] = 4,
+	["wpn_spas12"] = 4,
+	["wpn_toz34"] = 4,
+	["wpn_wincheaster1300"] = 4,
+
+	-- 5 — гранатомёт
+	["wpn_rg-6"] = 5,
+	["wpn_rpg7"] = 5,
+
+	-- 6 — нож
+	["wpn_knife"] = 6,
+	["wpn_knife_anom"] = 6,
+	["wpn_knife_bayonet"] = 6,
+	["wpn_knife_bayonet_rusty"] = 6,
+	["wpn_knife_m1"] = 6,
+
+	-- 7 — граната
+	["grenade_f1"] = 7,
+	["grenade_f1_anom"] = 7,
+	["grenade_rgd5"] = 7,
+	["grenade_rgd5_anom"] = 7,
+}
+
 function get_weapon_type(weapon)
-	if(weapon and _g.isWeapon(weapon)) then
-		local id = get_weapon_name(weapon)
-		if id == nil then 
-			return 0
-		elseif id == "wpn_pm" or
-			id == "wpn_pb" or
-			id == "wpn_fort" or
-			id == "wpn_walther" or
-			id == "wpn_hpsa" or
-			id == "wpn_usp" or
-			id == "wpn_mp5" or
-			id == "wpn_colt1911" or
-			id == "wpn_aps" or
-			id == "wpn_pistol_future" then
-			return 1 --"Пистолет "..m_act:section()
-
-		elseif id == "wpn_vintorez" or
-			id == "wpn_svd" or
-			id == "wpn_svu" or
-			id == "wpn_lr300" or
-			id == "wpn_vintorez_coll" or
-			id == "wpn_vintorez_gravi" or
-			id == "wpn_gauss" then
-			return 2 --"Винтовка "..m_act:section()
-
-		elseif id == "wpn_val" or
-			id == "wpn_akms" or	
-			id == "wpn_fn2000" or  		
-			id == "wpn_groza" or
-			id == "wpn_sig220" or
-			id == "wpn_g36" then
-			return 3 --"Автомат "..m_act:section()
-
-		elseif id == "wpn_shotgun" or
-			id == "wpn_bm16" or
-			id == "wpn_toz34" or
-			id == "wpn_wincheaster1300" or
-			id == "wpn_shotgra" then
-			return 4 --"Обрез "..m_act:section()
-
-		elseif id == "wpn_rpg7" or
-			id == "wpn_rg-6" then
-			return 5 --"Гранатомет "..m_act:section()
-
-		elseif id == "wpn_knife" or
-			id == "wpn_knife_anom" or
-			id == "wpn_knife_bayonet" or
-			id == "wpn_knife_bayonet_rusty" or
-			id == "wpn_knife_m1" then
-			return 6 --"Нож "..m_act:section()
-
-		elseif id == "wpn_grenade_launcher" or
-			id == "grenade_f1" or
-			id == "grenade_rgo" or
-			id == "grenade_rgd5" then
-			return 7 --"Граната "..m_act:section()
-
-		elseif id == "wpn_flame" then
-			return 8 --"Нож "..m_act:section()
-		end
-
-		printf("Unknown weapon type ["..id.."] "..weapon:name())
+	if not (weapon and _g.isWeapon(weapon)) then
+		return 0
 	end
+	local id = get_weapon_name(weapon)
+	if id == nil or id == "" then
+		return 0
+	end
+	local weapon_type = weapon_type_by_section[id]
+	if weapon_type then
+		return weapon_type
+	end
+	printf("Unknown weapon type ["..tostring(id).."] "..tostring(weapon:name()))
 	return 0
 end
+
 
 function get_weapon_name(weapon)
 	if(weapon and _g.isWeapon(weapon)) then
@@ -755,7 +682,6 @@ function get_monster_name(obj, index)
 end
 
 function get_monster_name_by_string(str, index)
-	local m_comm = ""
 	local m_n = ""
 	if index == nil then index = 1 end
 	if index < 1 then index = 1 end
@@ -781,7 +707,6 @@ function get_npc_rank(obj)
 end
 
 function get_anomaly_name(obj, index)
-	local m_name = ""
 	local m_n = ""
 	if index == nil then index = 1 end
 	if (IsAnomaly(obj)) then
@@ -808,7 +733,7 @@ end
 function IsNpcOther(obj)
 	if (obj and _g.IsStalker(obj)) then
 		local m_comm  = get_npc_community(obj)
-		if (m_comm == "stalker" or m_comm == "dolg" or m_comm == "freedom" or m_comm == "stalker" or m_comm == "sky" or m_comm == "ecolog" or m_comm == "neutral") then
+		if (m_comm == "stalker" or m_comm == "dolg" or m_comm == "freedom" or m_comm == "sky" or m_comm == "ecolog" or m_comm == "neutral") then
 			return false
 		end
 		return true
@@ -1722,17 +1647,21 @@ function on_daytime()
 			-- 04:30 - 06:00 Рассвет
 			if (math.random() < prob) then
 				s_text = tr(news_data.morning_templates[math.random(#(news_data.morning_templates))])
-				local name, sname = news_main.get_strings()
-				schedule_daytime(s_text, name.." "..sname, get_weighted_delay(timer_weather, timer_weather * 5), 15, "news", "morning")
-				timer_daytime_showed = get_game_minutes()
+				local author = get_random_game_author()
+				if author ~= "" then
+					schedule_daytime(s_text, author, get_weighted_delay(timer_weather, timer_weather * 5), 15, "news", "morning")
+					timer_daytime_showed = get_game_minutes()
+				end
 			end
 		elseif (period == "evening") then
 			-- 20:30 - 22:00 Закат
 			if (math.random() < prob) then
-				s_text = tr(news_data.evening_templates[math.random(#(news_data.evening_templates))])
-				local name, sname = news_main.get_strings()
-				schedule_daytime(s_text, name.." "..sname, get_weighted_delay(timer_weather, timer_weather * 5), 15, "news", "evening")
-				timer_daytime_showed = get_game_minutes()
+				s_text = tr(news_data.evening_templates[math.random(#news_data.evening_templates)])
+				local author = get_random_game_author()
+				if author ~= "" then
+					schedule_daytime(s_text, author, get_weighted_delay(timer_weather, timer_weather * 5), 15, "news", "evening")
+					timer_daytime_showed = get_game_minutes()
+				end
 			end
 		elseif (period == "night") then
 			--23:00 - 04:00 Ночь
@@ -1747,8 +1676,10 @@ function on_daytime()
 					local i = 0
 					for k, v in pairs(texts) do
 						if (comments == nil) then
-							local name_, sname_ = news_main.get_strings()
-							name = name_.." "..sname_
+							local author = get_random_game_author()
+							if author ~= "" then
+								name = author
+							end
 						end
 						s_text = tr(v)
 						schedule_daytime(s_text, name, base_wait + k * 2, 10, "news", "night")
@@ -1756,8 +1687,10 @@ function on_daytime()
 					end
 					if (probl and comments and news_data.comments_templates[comments] and math.random() < probl) then
 						s_text = tr(news_data.comments_templates[comments][math.random(#(news_data.comments_templates[comments]))])
-						local name, sname = news_main.get_strings()
-						schedule_daytime(s_text, name.." "..sname, base_wait + (i+1) * 3, 15, "news", "night")
+						local author = get_random_game_author()
+						if author ~= "" then
+							schedule_daytime(s_text, author, base_wait + (i+1) * 3, 15, "news", "night")
+						end
 					end
 					timer_daytime_showed = get_game_minutes()
 				end
@@ -1821,50 +1754,52 @@ function on_hero_seen(community, level, position, count, o_type)
 end
 
 function on_wound(obj)
-	if (obj and obj.name) then
-		if (IsNpcStalker(obj)) then
-			if (math.random() < prob) then
-				local stype = "single"
-				local author_id = obj.id
-				local rndw = math.random()
-				if (rndw < 0.5) then stype = "group" end
-				local stext = tr(news_data.wound_templates[stype][math.random(#(news_data.wound_templates[stype]))])
-				local m_pos = get_object_position(obj)
-				local m_level = ""
-				if (m_pos) then
-					m_level = get_point_description(get_object_levelname(obj), m_pos)
-					if (m_level == "") then return end
-				end
-				local sname = get_npc_name(obj)
-				local t = { ["level"] = m_level, ["name"] = sname }
-				local m_s = ""
-				for key0, value in pairs(t) do
-					m_s = string.gsub(stext, "%$"..key0, value)
-					stext = m_s
-				end
-				m_s = stext
-				local sfrom = sname
-				if (stype == "group") then
-					local name, sname = news_main.get_strings()
-					sfrom = name.." "..sname
-					local author = get_nearest_stalker(get_object_levelname(obj), get_object_position(obj), dist_seen, 0)
-					if (author and get_npc_name(author) ~= "") then
-						s_from = get_npc_name(author)
-						author_id = author.id
-					end
-				end
-				--show_news(m_s, sfrom, math.random(timer_stalker_death, timer_stalker_death * 2), 10, "news")
-				do_news(m_s, sfrom, math.random(timer_stalker_death, timer_stalker_death * 2), 10, "news", author_id, 1)
-				if (isGameObject(obj)) then
-					if (_debug) then amk.add_spot_on_map(obj:id(), "red_location", m_s) end
-				else
-					if (_debug) then amk.add_spot_on_map(obj.id, "red_location", m_s) end
-				end
+	if not (obj and IsNpcStalker(obj)) then
+		return
+	end
+	if (math.random() >= prob) then
+		return
+	end
+	local stype = "single"
+	if (math.random() < 0.5) then
+		stype = "group"
+	end
+	local stext = tr(news_data.wound_templates[stype][math.random(#(news_data.wound_templates[stype]))])
+	local m_pos = get_object_position(obj)
+	local m_level = ""
+	if (m_pos) then
+		m_level = get_point_description(get_object_levelname(obj), m_pos)
+		if (m_level == "") then return end
+	end
+	local sname = get_npc_name(obj)
+	local m_s = apply_template(stext, {
+		["level"] = m_level,
+		["name"] = sname,
+	})
+	local author_id = obj.id
+	if (isGameObject(obj)) then
+		author_id = obj:id()
+	end
+	local sfrom = sname
+	if (stype == "group") then
+		local author = get_nearest_stalker(get_object_levelname(obj), get_object_position(obj), dist_seen, 0)
+		if (author) then
+			local author_name = get_npc_name(author)
+			if (author_name ~= "") then
+				sfrom = author_name
+				author_id = author.id
 			end
 		end
 	end
+	do_news(m_s, sfrom, math.random(timer_stalker_death, timer_stalker_death * 2), 10, "news", author_id, 1)
+	if (_debug) then
+		if (isGameObject(obj)) then
+			amk.add_spot_on_map(obj:id(), "red_location", m_s)
+		else
+			amk.add_spot_on_map(obj.id, "red_location", m_s)
+		end
+	end
 end
-
 
 function news_sort(a, b)
 	local pa = a.priority or 0
@@ -1995,8 +1930,9 @@ function do_blow_news()
 	if (when == "") then return end
 
 	local m_s = string.gsub(tr(stext), "%$when", when)
-	local name, sname = news_main.get_strings()
-	show_news(m_s, name.." "..sname, 0, 10, "news")
+	local author = get_random_game_author()
+	if author == "" then return end
+	show_news(m_s, author, 0, 10, "news")
 	timer_blow_showed = get_game_minutes()
 end
 
@@ -2018,11 +1954,9 @@ function on_offline_stalker_death(victim_, killer_, weapon_)
 		return
 	end
 	local m_killer = ""
-	local m_killer_s = ""
 	local m_victim = ""
 	local m_killer_str = ""
-	local aid = nil
-	local m_name  = get_npc_name(victim_)
+	local m_name = get_npc_name(victim_)
 	m_victim = format_death_stalker_corpse(victim_)
 	local m_level = get_level_name(get_object_levelname(victim_))
 	if (killer_) then
@@ -2032,35 +1966,15 @@ function on_offline_stalker_death(victim_, killer_, weapon_)
 		elseif IsAnomaly(killer_) then
 			m_killer = format_death_by_anomaly(killer_)
 			m_killer_str = get_anomaly_name(killer_, 1)
-		elseif IsNpcStalker(killer_) then
-			local m_o_weapon = weapon_
-			local m_s_weapon = ""
-			if (m_o_weapon) then
-				m_s_weapon = get_weapon_type(m_o_weapon)
-				if (m_s_weapon < 5) then m_killer_str = tr("st_stalker_death_bullet") end
-				if (m_s_weapon == 6) then m_killer_str = tr("st_stalker_death_knife") end
-				if (m_s_weapon == 8) then m_killer_str = tr("st_stalker_death_burn") end
-				if (m_s_weapon == 7 or m_s_weapon == 5) then m_killer_str = tr("st_stalker_death_grenade") end
-			end
-			m_killer = format_death_by_weapon(weapon_)
-		elseif IsNpcOther(killer_) then
-			local m_o_weapon2 = weapon_
-			local m_s_weapon2 = ""
-			if (m_o_weapon2) then
-				m_s_weapon2 = get_weapon_type(m_o_weapon2)
-				if (m_s_weapon2 < 5) then m_killer_str = tr("st_stalker_death_bullet") end
-				if (m_s_weapon2 == 6) then m_killer_str = tr("st_stalker_death_knife") end
-				if (m_s_weapon2 == 8) then m_killer_str = tr("st_stalker_death_burn") end
-				if (m_s_weapon2 == 7 or m_s_weapon2 == 5) then m_killer_str = tr("st_stalker_death_grenade") end
-			end
+		elseif IsStalker(killer_) then
+			m_killer_str = get_weapon_kill_phrase(weapon_)
 			m_killer = format_death_by_weapon(weapon_)
 		else
 			m_killer_str = tr("st_news_main_death_reason_unknown")
 			m_killer = ""
-			--printf("On offline stalker death - unknown killer. "..killer:name().." clsid="..get_clsid(killer))				
 		end
 	end
-	if (m_killer_str==nil or m_killer_str=="") then m_killer_str = tr("st_news_main_death_reason_unknown") end
+	if (m_killer_str == nil or m_killer_str == "") then m_killer_str = tr("st_news_main_death_reason_unknown") end
 	local m_stringsofl = ""
 	local rnds = math.random(1,2)
 	if rnds == 1 then
@@ -2069,36 +1983,27 @@ function on_offline_stalker_death(victim_, killer_, weapon_)
 		local pos = news_main.get_point_description(alife():level_name(game_graph():vertex(victim_.m_game_vertex_id):level_id()), vector():set(victim_.position.x,victim_.position.y,victim_.position.z))
 		m_stringsofl = m_name..", "..pos..", "..m_killer_str.."."
 	end
-	do_news(m_stringsofl, tr("st_stalker_death"), math.random(timer_stalker_death, timer_stalker_death * 5), 10, "death") 
+	do_news(m_stringsofl, tr("st_stalker_death"), math.random(timer_stalker_death, timer_stalker_death * 5), 10, "death")
 
 	if (math.random() < prob) then
-		local name, sname = news_main.get_strings()
-		local s_author = "" --name.." "..sname
 		local m_str = ""
+		local author
 		if (math.random() < 0.5) then
 			if (math.random() < 0.5) then
-				m_str = m_victim.." "..m_killer..""
+				m_str = m_victim.." "..m_killer
 			else
-				m_str = m_victim..""
+				m_str = m_victim
 			end
-			local author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_seen, 0)
-			if (author) then
-				s_author = get_npc_name(author)
-				aid = author.id
-			end			
+			author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_seen, 0)
 		else
-			local author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_hear_max, dist_hear_min)
-			if (author) then
-				s_author = get_npc_name(author)
-				aid = author.id
-			else
-				return
-			end		
+			author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_hear_max, dist_hear_min)
+			if not author then return end
 			m_str = format_death_hear_sounds(victim_, killer_, weapon_)
 		end
-		if (m_str ~= "" and s_author ~= "") then
-			--log1("Offline: "..s_author.." "..m_str) 
-			do_news(m_str, s_author, math.random(timer_corpse, timer_corpse *5), 15, "news", aid)
+		if not author then return end
+		local from = get_npc_name(author)
+		if (m_str ~= "" and from ~= "") then
+			do_news(m_str, from, math.random(timer_corpse, timer_corpse * 5), 15, "news", author.id)
 		end
 	end
 end
@@ -2107,57 +2012,40 @@ function on_offline_npc_death(victim_, killer_, weapon_)
 	if (victim_ == nil) then
 		return
 	end
-	local m_victim = ""
+	local m_victim = format_death_npc_corpse(victim_)
 	local m_killer = ""
-	local aid = nil
-	m_victim = format_death_npc_corpse(victim_)
 	if (killer_) then
 		if IsMonster(killer_) then
 			m_killer = format_death_by_monster(killer_)
-		elseif IsNpcStalker(killer_) then -- Хм, и кто ж его так? Или свои, или ГГ
-			m_killer = format_death_by_weapon(weapon_)
-		elseif IsNpcOther(killer_) then -- Ага. Или бандиты, или вояки, или киллеры... Вобщем, люди.
+		elseif IsStalker(killer_) then
 			m_killer = format_death_by_weapon(weapon_)
 		elseif IsAnomaly(killer_) then
 			m_killer = format_death_by_anomaly(killer_)
 		else
 			m_killer = ""
-			--log1("On offline npc death - unknown killer. "..killer:name().." clsid="..get_clsid(killer))				
 		end
 	else
 		log1("Хм. no killer. "..victim_:name())
 	end
 	if (math.random() < prob) then
-		local name, sname = news_main.get_strings()
-		local s_from = "" --name.." "..sname
-		local s_author = s_from
 		local m_str = ""
+		local author
 		if (math.random() < 0.5) then
 			if (math.random() < 0.5) then
-				m_str = m_victim.." "..m_killer..""
+				m_str = m_victim.." "..m_killer
 			else
-				m_str = m_victim..""
+				m_str = m_victim
 			end
-			local author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_seen, 0)
-			if (author) then
-				s_author = get_npc_name(author)
-				s_from = s_author
-				aid = author.id
-			end			
+			author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_seen, 0)
 		else
-			local author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_hear_max, dist_hear_min)
-			if (author) then
-				s_author = get_npc_name(author)
-				s_from = s_author
-				aid = author.id
-			else
-				return
-			end		
+			author = get_nearest_stalker(get_object_levelname(victim_), get_object_position(victim_), dist_hear_max, dist_hear_min)
+			if not author then return end
 			m_str = format_death_hear_sounds(victim_, killer_, weapon_)
 		end
-		if (m_str ~= "" and s_from ~= "") then
-			--log1("Offline: "..s_from.." "..m_str) 
-			do_news(m_str, s_from, math.random(timer_corpse, timer_corpse *5), 15, "news", aid)
+		if not author then return end
+		local from = get_npc_name(author)
+		if (m_str ~= "" and from ~= "") then
+			do_news(m_str, from, math.random(timer_corpse, timer_corpse * 5), 15, "news", author.id)
 		end
 	end
 end

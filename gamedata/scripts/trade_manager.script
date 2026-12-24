@@ -28,6 +28,8 @@ end
 local h24 = 24
 local s24 = 3600 * h24
 local c_time = game.CTime()
+local day_time = game.CTime()
+day_time:setHMS( h24, 0, 0 )
 local actor = db.actor
 
 local t_data = {}
@@ -43,6 +45,37 @@ local function parse_condlist_cached( src )
 		parse_cache[src] = t
 	end
 	return t
+end
+
+local function condlist_has_info( condlist, info_id )
+	if not condlist then return false end
+	for _, cond in pairs( condlist ) do
+		if cond.infop_check then
+			for _, infop in pairs( cond.infop_check ) do
+				if infop.name == info_id then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function section_triggered_by_recent_info( condlist, section, since_time )
+	if not condlist or not section then return false end
+	for _, cond in pairs( condlist ) do
+		if cond.section == section and cond.infop_check then
+			for _, infop in pairs( cond.infop_check ) do
+				if infop.required and infop.name then
+					local t = actor:get_info_time( infop.name )
+					if t and t > since_time then
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
 end
 
 function trade_init( npc, cfg )
@@ -85,9 +118,27 @@ function trade_init( npc, cfg )
 	npc:set_money_restore(need_restore_money)
 end
 
+-- [OLR] инфопорция, на которую ссылаются condlist-ы торговца: обновить его в ближайшем update
+function on_info_portion( info_id )
+	if not info_id or info_id == "" then return end
+	for _, tt in pairs( t_data ) do
+		local supplies_hit = condlist_has_info( tt.buy_supplies, info_id )
+		local affected = supplies_hit
+			or condlist_has_info( tt.buy_condition, info_id )
+			or condlist_has_info( tt.sell_condition, info_id )
+		if affected then
+			tt.update_time = 0
+			if supplies_hit then
+				tt.pending_info = true
+			end
+		end
+	end
+end
+
 
 function update( npc )
 	local tt = t_data[npc:id()]
+	if not tt then return end
 	if ( tt.update_time or 0 ) >= time_global() then return end
 
 	tt.update_time = time_global() + 30000 + npc:id()	-- хреновая, но рандомизация
@@ -107,8 +158,30 @@ function update( npc )
 	if not tt.buy_supplies then return end
 
 	str = pick_section( actor, npc, tt.buy_supplies )
-	-- [OLR] ассортимент меняем не чаще раза в 24 игровых часа
-	if ( not tt.resuply_time ) or tt.resuply_time < game.get_game_time() then
+	local changed = ( str ~= tt.current_buy_supplies )
+	local force_restock = false
+	local pending_info = tt.pending_info
+	local cold_loaded = tt.cold_loaded
+	tt.pending_info = nil
+	tt.cold_loaded = nil
+
+	if changed then
+		if pending_info then
+			-- [OLR] инфопорция сменила выбранную секцию ассортимента - ресток сразу
+			force_restock = true
+		elseif cold_loaded and tt.resuply_time and tt.resuply_time >= game.get_game_time() then
+			-- [OLR] торговец загружен из сохранения/другого уровня: отличаем
+			-- получение нужной инфопорции от её снятия по времени получения
+			local last_restock = tt.resuply_time - day_time
+			if section_triggered_by_recent_info( tt.buy_supplies, str, last_restock ) then
+				force_restock = true
+			end
+		end
+	end
+
+	-- [OLR] ассортимент меняем не чаще раза в 24 игровых часа,
+	-- кроме смены секции по полученной инфопорции
+	if force_restock or ( not tt.resuply_time ) or tt.resuply_time < game.get_game_time() then
 
 		--if npc:clsid() == clsid.script_trader then
 		--	log1( "info", "csup: %s (%s)", tt.current_buy_supplies, npc:name() )
@@ -212,6 +285,7 @@ function load( npc, pk )
 		c_time:setHMS( 0, 0, s )
 		tt.resuply_time = game.get_game_time() + c_time
 	end
+	tt.cold_loaded = true -- [OLR] нужен offline-триггер при первом update
 end
 
 function init() return true end

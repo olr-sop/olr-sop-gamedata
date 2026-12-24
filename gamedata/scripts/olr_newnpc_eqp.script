@@ -1037,9 +1037,104 @@ local weapon_tables_specnaz = {
 	}
 }
 
+--[[
+	Выдача гранат НПС по рангу и группировке (аналогично оружию).
+
+	chance -- шанс, что НПС получит гранаты (0..1)
+	min_count / max_count -- количество гранат (включительно)
+	types -- взвешенный список секций гранат; можно указать в таблице группировки/класса
+	         или в конкретном ранге. Если не указан, используется default_grenade_types.
+--]]
+local default_grenade_types = {
+	{ section = "grenade_f1", prob = 0.5 },
+	{ section = "grenade_rgd5", prob = 0.5 }
+}
+
+local grenade_types_rgd5_only = {
+	{ section = "grenade_rgd5", prob = 1 }
+}
+
+local grenade_tables = {
+	bandit = {
+		novice = { chance = 0.20, min_count = 1, max_count = 1 },
+		experienced = { chance = 0.35, min_count = 1, max_count = 1 },
+		veteran = { chance = 0.55, min_count = 1, max_count = 2 },
+		master = { chance = 0.75, min_count = 1, max_count = 2 }
+	},
+	stalker = {
+		novice = { chance = 0.20, min_count = 1, max_count = 1 },
+		experienced = { chance = 0.35, min_count = 1, max_count = 1 },
+		veteran = { chance = 0.55, min_count = 1, max_count = 2 },
+		master = { chance = 0.75, min_count = 1, max_count = 2 }
+	},
+	stalker_zombied = {
+		novice = { chance = 0, min_count = 1, max_count = 1 },
+		experienced = { chance = 0, min_count = 1, max_count = 1 },
+		veteran = { chance = 0, min_count = 1, max_count = 1 },
+		master = { chance = 0, min_count = 1, max_count = 1 }
+	},
+	dolg = {
+		novice = { chance = 0.35, min_count = 1, max_count = 1 },
+		experienced = { chance = 0.55, min_count = 1, max_count = 1 },
+		veteran = { chance = 0.75, min_count = 1, max_count = 2 },
+		master = { chance = 0.95, min_count = 2, max_count = 3 }
+	},
+	freedom = {
+		novice = { chance = 0.30, min_count = 1, max_count = 1 },
+		experienced = { chance = 0.50, min_count = 1, max_count = 1 },
+		veteran = { chance = 0.70, min_count = 1, max_count = 2 },
+		master = { chance = 0.90, min_count = 2, max_count = 3 }
+	},
+	killer = {
+		novice = { chance = 0.30, min_count = 1, max_count = 1 },
+		experienced = { chance = 0.50, min_count = 1, max_count = 1 },
+		veteran = { chance = 0.75, min_count = 1, max_count = 2 },
+		master = { chance = 0.90, min_count = 2, max_count = 3 }
+	},
+	monolith = {
+		novice = { chance = 0.40, min_count = 1, max_count = 1 },
+		experienced = { chance = 0.60, min_count = 1, max_count = 1 },
+		veteran = { chance = 0.85, min_count = 1, max_count = 2 },
+		master = { chance = 0.95, min_count = 2, max_count = 3 }
+	},
+	ecologs = {
+		novice = { chance = 0.05, min_count = 1, max_count = 1 },
+		experienced = { chance = 0.10, min_count = 1, max_count = 1 },
+		veteran = { chance = 0.15, min_count = 1, max_count = 1 },
+		master = { chance = 0.25, min_count = 1, max_count = 1 }
+	},
+	military = {
+		types = grenade_types_rgd5_only,
+		novice = { chance = 0.40, min_count = 1, max_count = 1 },
+		experienced = { chance = 0.60, min_count = 1, max_count = 1 },
+		veteran = { chance = 0.80, min_count = 1, max_count = 2 },
+		master = { chance = 0.95, min_count = 2, max_count = 3 }
+	},
+	voenstals = {
+		novice = { chance = 0.35, min_count = 1, max_count = 1 },
+		experienced = { chance = 0.55, min_count = 1, max_count = 1 },
+		veteran = { chance = 0.75, min_count = 1, max_count = 2 },
+		master = { chance = 0.90, min_count = 2, max_count = 3 }
+	}
+}
+
+local grenade_tables_sniper = {
+	novice = { chance = 0.20, min_count = 1, max_count = 1 },
+	experienced = { chance = 0.35, min_count = 1, max_count = 1 },
+	veteran = { chance = 0.55, min_count = 1, max_count = 2 },
+	master = { chance = 0.75, min_count = 1, max_count = 2 }
+}
+
+local grenade_tables_specnaz = {
+	novice = { chance = 0.50, min_count = 1, max_count = 1 },
+	experienced = { chance = 0.70, min_count = 1, max_count = 1 },
+	veteran = { chance = 0.90, min_count = 1, max_count = 2 },
+	master = { chance = 1.0, min_count = 2, max_count = 3 }
+}
+
 local class_tables = {
-	{ pattern = "_sniper", table = weapon_tables_sniper },
-	{ pattern = "_specnaz", table = weapon_tables_specnaz }
+	{ pattern = "_sniper", table = weapon_tables_sniper, grenades = grenade_tables_sniper },
+	{ pattern = "_specnaz", table = weapon_tables_specnaz, grenades = grenade_tables_specnaz }
 }
 
 local skip_npc_names = {
@@ -1255,7 +1350,7 @@ local addon_rules = {
 	}
 }
 
-local function get_class_table(obj)
+local function get_class_entry(obj)
 	local profile = ""
 	if obj.profile_name then
 		profile = obj:profile_name() or ""
@@ -1266,7 +1361,7 @@ local function get_class_table(obj)
 	profile = string.lower(profile)
 	for i = 1, #class_tables do
 		if string.find(profile, class_tables[i].pattern, 1, true) then
-			return class_tables[i].table
+			return class_tables[i]
 		end
 	end
 	return nil
@@ -1324,6 +1419,30 @@ local function apply_weapon_addons(se_wpn, weapon_section, rank_key, obj)
 	end
 end
 
+local function give_grenades(obj, rule, faction_types)
+	if not rule then return end
+	local chance = rule.chance
+	if chance == nil then chance = 1.0 end
+	if chance <= 0 or math.random() > chance then return end
+	
+	local types = rule.types or faction_types or default_grenade_types
+	local grenade_section = select_weapon(types)
+	if not grenade_section then return end
+	if not ini_sys:section_exist(grenade_section) then return end
+	
+	local min_count = rule.min_count or 1
+	local max_count = rule.max_count or min_count
+	if max_count < min_count then max_count = min_count end
+	local count = min_count
+	if max_count > min_count then
+		count = math.random(min_count, max_count)
+	end
+	
+	for i = 1, count do
+		alife():create(grenade_section, obj.position, obj.m_level_vertex_id, obj.m_game_vertex_id, obj.id)
+	end
+end
+
 function on_spawn(obj)
 	if not obj then return end
 	
@@ -1335,13 +1454,13 @@ function on_spawn(obj)
 	--log1("### [INFO] olr_newnpc_eqp: Called euqip: name - "..tostring(obj:name())..", faction - "..tostring(obj:community())..", rank - "..tostring(ranks.get_obj_rank_name(obj)).."")
 	
 	local rank_key = ranks.get_obj_rank_name(obj)
+	local main_faction = get_main_faction(obj:community())
+	local class_entry = get_class_entry(obj)
 	local weapons = nil
-	local class_weapons = get_class_table(obj)
-	if class_weapons then
-		weapons = class_weapons[rank_key]
+	if class_entry then
+		weapons = class_entry.table[rank_key]
 	end
 	if not weapons then
-		local main_faction = get_main_faction(obj:community())
 		local faction_weapons = weapon_tables[main_faction] or weapon_tables.stalker
 		weapons = faction_weapons and faction_weapons[rank_key]
 	end
@@ -1376,4 +1495,18 @@ function on_spawn(obj)
 	
 	-- Ножи
 	give_weapon(weapons.knife, false)
+	
+	-- Гранаты по рангу и группировке (для класса _sniper/_specnaz — по таблице класса)
+	local class_grenades = class_entry and class_entry.grenades or nil
+	local class_types = class_grenades and class_grenades.types or nil
+	local faction_grenades = grenade_tables[main_faction] or grenade_tables.stalker
+	local faction_types = faction_grenades and faction_grenades.types or nil
+	local grenade_rule = nil
+	if class_grenades then
+		grenade_rule = class_grenades[rank_key]
+	end
+	if not grenade_rule then
+		grenade_rule = faction_grenades and faction_grenades[rank_key]
+	end
+	give_grenades(obj, grenade_rule, class_types or faction_types)
 end

@@ -39,7 +39,9 @@ float4         main         ( float4 tc : TEXCOORD0 ) : COLOR
               			PS.x         		= dot         	(P4, m_lmap[0]);
                         PS.y                = dot           (P4, m_lmap[1]);
                 #endif
-                lightmap= tex2Dproj         (s_lmap,        PS);        //
+                float4 lm      = tex2Dproj  (s_lmap,        PS);
+                float  lm_luma = dot        (lm.rgb, LUMINANCE_VECTOR);
+                lightmap       = float4     (lm.rgb, lm_luma);				
         #endif
 
         return         blendp        (Ldynamic_color * light * s * lightmap, tc);

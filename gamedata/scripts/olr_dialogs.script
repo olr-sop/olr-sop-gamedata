@@ -2,13 +2,20 @@
 -- Тексты вариантов ответа лежат в config/text/<язык>/ui_st_about_level.xml.
 -- Конвенция ID: st_sim_dialog_about_level_<локация>_<ранг>_<номер>.
 -- Варианты пишутся с номера 1 и строго подряд; отсутствие строки = конец списка.
--- Если для текущей локации и ранга NPC вариантов нет — движок выберет фоллбэк «не знаю».
+-- Если для текущей локации и ранга NPC нет подходящих вариантов (условия из
+-- config/misc/olr_about_level_conditions.ltx не выполняются) — движок выберет фоллбэк «не знаю».
 -- Дополнительно есть шанс rude_chance%, что NPC грубо откажется говорить,
 -- и шанс ignore_chance%, что он ответит «ничего не знаю» даже при наличии текстов.
 -- NPC отвечает по существу только ОДИН раз (любой исход — инфо/грубо/«не знаю» — сжигает
--- попытку). Флаг «уже спросили» хранится в db.storage[npc:id()].about_level.told и
+-- попытку, кроме структурного фоллбэка при полностью отсечённых условиях — режим "empty").
+-- Флаг «уже спросили» хранится в db.storage[npc:id()].about_level.told и
 -- сбрасывается при загрузке сейва/респавне объекта — это ожидаемое поведение.
 -- На повторный вопрос отвечает пул about_level_again (st_sim_dialog_about_level_again_N).
+--
+-- Условия вариантов (config/misc/olr_about_level_conditions.ltx, секция = ID строки):
+--   npc_community / npc_not_community — фракция отвечающего NPC (character_community())
+--   info / no_info — наличие/отсутствие инфопоршней актёра (db.actor:has_info())
+-- Несколько значений через запятую; все указанные ключи секции должны выполняться (AND).
 --
 -- ВАЖНО: при загрузке сейва внутри сессии движок пересоздаёт Lua-стейт (скрипты
 -- переинициализируются), но C++-граф диалога живёт до выгрузки DLL и init_func
@@ -18,8 +25,8 @@
 -- start_game_callback (по аналогии с dialog_manager.fill_phrase_table).
 -- Ленивые вызовы ensure_state в экшене/прекондишенах — дешёвая подстраховка.
 -- Строение состояния:
---   about_level_req            [phrase_id] = {level, rank} — для прекондишена вариантов
---   about_level_variants       [level][rank] = true — для структурного фоллбэка
+--   about_level_req            [phrase_id] = {level, rank, conditions} — для прекондишена вариантов
+--   about_level_variants       [level][rank] = {req, ...} — для проверки наличия доступных вариантов
 --   about_level_info_list / _rude_list / _unknown_list / _again_list — списки для сборки графа
 
 local levels = {
@@ -104,6 +111,115 @@ local function about_level_mark_told(npc)
 	st.about_level.told = true
 end
 
+local about_level_condition_keys = {
+	npc_community = true,
+	npc_not_community = true,
+	info = true,
+	no_info = true
+}
+
+local function read_about_level_condition_set(conditions_ini, section, key)
+	if conditions_ini == nil or not conditions_ini:line_exist(section, key) then
+		return nil
+	end
+	local names = parse_names(conditions_ini:r_string(section, key))
+	if names == nil or #names == 0 then
+		return nil
+	end
+	local set = {}
+	for _, name in ipairs(names) do
+		set[name] = true
+	end
+	return set
+end
+
+local function load_about_level_conditions(conditions_ini, str_id)
+	if conditions_ini == nil or not conditions_ini:section_exist(str_id) then
+		return nil
+	end
+
+	local lines = conditions_ini:line_count(str_id)
+	for i = 0, lines - 1 do
+		local result, key = conditions_ini:r_line(str_id, i, "", "")
+		if result and key ~= nil and key ~= "" and not about_level_condition_keys[string.lower(key)] then
+			log1(string.format("[olr_dialogs] about_level: unknown condition key '%s' in [%s]", tostring(key), str_id))
+		end
+	end
+
+	local conditions = {}
+	conditions.npc_community = read_about_level_condition_set(conditions_ini, str_id, "npc_community")
+	conditions.npc_not_community = read_about_level_condition_set(conditions_ini, str_id, "npc_not_community")
+	conditions.info = read_about_level_condition_set(conditions_ini, str_id, "info")
+	conditions.no_info = read_about_level_condition_set(conditions_ini, str_id, "no_info")
+	if conditions.npc_community == nil and conditions.npc_not_community == nil and
+	   conditions.info == nil and conditions.no_info == nil then
+		return nil
+	end
+	return conditions
+end
+
+local function about_level_conditions_ok(npc, conditions)
+	if conditions == nil then
+		return true
+	end
+	if npc == nil then
+		return false
+	end
+
+	local community = nil
+	if conditions.npc_community ~= nil or conditions.npc_not_community ~= nil then
+		community = npc:character_community()
+	end
+	if conditions.npc_community ~= nil then
+		if community == nil or not conditions.npc_community[community] then
+			return false
+		end
+	end
+	if conditions.npc_not_community ~= nil and community ~= nil and conditions.npc_not_community[community] then
+		return false
+	end
+
+	if conditions.info ~= nil then
+		if db.actor == nil then
+			return false
+		end
+		for info_id in pairs(conditions.info) do
+			if not db.actor:has_info(info_id) then
+				return false
+			end
+		end
+	end
+	if conditions.no_info ~= nil and db.actor ~= nil then
+		for info_id in pairs(conditions.no_info) do
+			if db.actor:has_info(info_id) then
+				return false
+			end
+		end
+	end
+
+	return true
+end
+
+local function about_level_info_available(npc)
+	if about_level_variants == nil or npc == nil then
+		return false
+	end
+	local level_variants = about_level_variants[level.name()]
+	if level_variants == nil then
+		return false
+	end
+	local variants = level_variants[ranks.get_obj_rank_name(npc)]
+	if variants == nil then
+		return false
+	end
+	for _, req in ipairs(variants) do
+		if about_level_conditions_ok(npc, req.conditions) then
+			return true
+		end
+	end
+	return false
+end
+
 -- Сбор состояния по строковым таблицам (проба game.translate_string).
 -- Не требует объекта диалога: вызывается и при построении графа, и после реинициализации Lua.
 local function rebuild_about_level_state()
@@ -114,6 +230,8 @@ local function rebuild_about_level_state()
 	about_level_unknown_list = {}
 	about_level_again_list = {}
 
+	local conditions_ini = ini_file("misc\\olr_about_level_conditions.ltx")
+	local conditioned = 0
 	local built = 0
 	for _, lv in ipairs(levels) do
 		for _, rk in ipairs(ranks_order) do
@@ -123,15 +241,30 @@ local function rebuild_about_level_state()
 					break
 				end
 				local phrase_id = string.format("about_%s_%s_%d", lv, rk, n)
-				about_level_req[phrase_id] = { level = lv, rank = rk }
+				local req = {
+					level = lv,
+					rank = rk,
+					conditions = load_about_level_conditions(conditions_ini, str_id)
+				}
+				about_level_req[phrase_id] = req
+				if req.conditions ~= nil then
+					conditioned = conditioned + 1
+				end
 				if about_level_variants[lv] == nil then
 					about_level_variants[lv] = {}
 				end
-				about_level_variants[lv][rk] = true
+				if about_level_variants[lv][rk] == nil then
+					about_level_variants[lv][rk] = {}
+				end
+				local variants = about_level_variants[lv][rk]
+				variants[#variants + 1] = req
 				about_level_info_list[#about_level_info_list + 1] = { phrase_id = phrase_id, str_id = str_id }
 				built = built + 1
 			end
 		end
+	end
+	if conditioned > 0 then
+		log1(string.format("[olr_dialogs] about_level conditions loaded: %d", conditioned))
 	end
 
 	local unknown = 0
@@ -194,7 +327,7 @@ function init_about_level_dialog(dlg)
 		question:GetPhraseScript():AddAction("olr_dialogs.about_level_open")
 	end
 
-	-- Инфо/грубо/«не знаю» — любой сказанный ответ сжигает попытку NPC.
+	-- Инфо/грубо/«не знаю» — любой сказанный ответ сжигает попытку NPC (кроме режима "empty").
 	for _, v in ipairs(about_level_info_list) do
 		local phr = add_about_level_phrase(dlg, v.str_id, v.phrase_id, "olr_dialogs.about_level_precondition")
 		if phr ~= nil then
@@ -226,6 +359,7 @@ end
 -- списка ответов, поэтому здесь бросаем «настроение» на один разговор.
 -- Если NPC уже отвечал (db.storage) — только «уже говорил».
 -- Иначе порядок розыгрыша: сначала грубый отказ, затем «ничего не знаю», иначе — информация.
+-- Если ни один info-вариант не проходит условия, включаем режим "empty" (структурный фоллбэк).
 function about_level_open(first_speaker, second_speaker, dialog_id, phrase_id)
 	about_level_ensure_state()
 	if about_level_mode == nil then
@@ -258,16 +392,32 @@ function about_level_open(first_speaker, second_speaker, dialog_id, phrase_id)
 		end
 	end
 
+	if mode == nil and not about_level_info_available(npc) then
+		mode = "empty"
+	end
+
 	about_level_mode[npc:id()] = mode
 end
 
--- Экшен фразы-ответа: любой исход (инфо/грубо/«не знаю») сжигает единственную попытку NPC.
+-- Экшен фразы-ответа: любой исход (инфо/грубо/«не знаю») сжигает единственную попытку NPC,
+-- кроме структурного фоллбэка при полностью отсечённых условиях (режим "empty").
 function about_level_answered(first_speaker, second_speaker, dialog_id, phrase_id)
+	about_level_ensure_state()
 	local npc = dialogs.who_is_npc(first_speaker, second_speaker)
+	if npc == nil then
+		return
+	end
+	local mode = about_level_mode_of(npc)
+	if mode == "empty" then
+		return
+	end
+	if mode == nil and not about_level_info_available(npc) then
+		return
+	end
 	about_level_mark_told(npc)
 end
 
--- Прекондишен фразы-варианта: сверяем локацию и ранговый тир NPC по ID фразы.
+-- Прекондишен фразы-варианта: сверяем локацию, ранговый тир NPC и условия по ID фразы.
 function about_level_precondition(first_speaker, second_speaker, dialog_id, prev_phrase_id, next_phrase_id)
 	about_level_ensure_state()
 	local npc = dialogs.who_is_npc(first_speaker, second_speaker)
@@ -281,7 +431,10 @@ function about_level_precondition(first_speaker, second_speaker, dialog_id, prev
 	if req == nil then
 		return false
 	end
-	return level.name() == req.level and ranks.get_obj_rank_name(npc) == req.rank
+	if level.name() ~= req.level or ranks.get_obj_rank_name(npc) ~= req.rank then
+		return false
+	end
+	return about_level_conditions_ok(npc, req.conditions)
 end
 
 -- Прекондишен грубого ответа: действует, только если на этот разговор выпал отказ.
@@ -304,13 +457,10 @@ function about_level_again_precondition(first_speaker, second_speaker, dialog_id
 	return about_level_mode_of(npc) == "again"
 end
 
--- Фоллбэк «ничего не знаю»: срабатывает по шансу ignore_chance (см. about_level_open)
--- либо если для локации/ранга NPC реальных вариантов нет.
+-- Фоллбэк «ничего не знаю»: срабатывает по шансу ignore_chance (см. about_level_open),
+-- если для локации/ранга NPC реальных вариантов нет, либо если все варианты отсечены условиями.
 function about_level_fallback(first_speaker, second_speaker, dialog_id, prev_phrase_id, next_phrase_id)
 	about_level_ensure_state()
-	if about_level_variants == nil then
-		return false
-	end
 	local npc = dialogs.who_is_npc(first_speaker, second_speaker)
 	if npc == nil then
 		return false
@@ -319,9 +469,8 @@ function about_level_fallback(first_speaker, second_speaker, dialog_id, prev_phr
 	if mode == "rude" or mode == "again" then
 		return false
 	end
-	if mode == "ignore" then
+	if mode == "ignore" or mode == "empty" then
 		return true
 	end
-	local variants = about_level_variants[level.name()]
-	return variants == nil or variants[ranks.get_obj_rank_name(npc)] == nil
+	return not about_level_info_available(npc)
 end
